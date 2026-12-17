@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.4.1
+- In a group, a read-only command Qwen Code runs without asking (like `ls`) for someone else now goes to the owner's card instead of being refused: if they allow it, the message runs again with exactly that command allowed.
+
 ## 0.4.0
 - Chat tools: `bluechatbox_read`, `_search`, `_edit`, `_delete`, `_pin`, `_pins`, `_poll`, `_poll_vote`; `bluechatbox_react` can name a message and take a reaction back.
 - Profile and support tools: `bluechatbox_set_about`, `_set_avatar`, `_report_issue`. In a group, these tools work only on the owner's own requests.

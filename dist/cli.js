@@ -11,7 +11,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 var DEFAULT_BASE = "https://bluechatbox.com";
-var PLUGIN_VERSION = "0.4.0";
+var PLUGIN_VERSION = "0.4.1";
 var hooks = {};
 var dirOverride;
 function stateDir() {

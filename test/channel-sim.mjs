@@ -310,8 +310,36 @@ ch.onPromptStart(G, "sess-G3", "g-3");
 calls.length = 0; cancelled = undefined;
 ch.onToolCall(G, { sessionId: "sess-G3", toolCallId: "t9", kind: "edit", title: "Edit notes.md", status: "in_progress" });
 await sleep(20);
-ok(cancelled === "sess-G3" && calls.some(c => c.tool === "send_message" && /without my owner's OK/.test(c.args.content)), "a change without the owner's OK stops the turn");
+ok(cancelled === "sess-G3" && calls.some(c => c.tool === "send_message" && /without my owner's OK/.test(c.args.content)), "a change without the owner's OK stops the turn (no message to run again)");
 ch.onPromptEnd(G, "sess-G3"); await sleep(10);
+
+// A read-only command Qwen Code ran without asking, for someone else: the owner is asked, and on their OK the
+// message runs again with exactly that command allowed.
+const nGQ = inbound.length;
+await gmsg({ id: "g-ls", content: "@qwenbot run ls please" });
+const lsEnv = inbound.at(-1);
+ch.onPromptStart(G, "sess-LS", "g-ls");
+calls.length = 0; cancelled = undefined;
+askReply = { decision: "pending", request_id: "req-ls" };
+ch.commands.set("clear", async () => true);
+ch.onToolCall(G, { sessionId: "sess-LS", toolCallId: "ls1", kind: "execute", title: "ls", status: "pending" });
+ch.onToolCall(G, { sessionId: "sess-LS", toolCallId: "ls1", kind: "execute", title: "ls", status: "in_progress" });
+await sleep(30);
+const askLs = calls.find(c => c.tool === "ask_owner");
+ok(cancelled === "sess-LS" && askLs?.args.tool === "shell" && askLs.args.summary === "ls" && askLs.args.requester_id === "bob-1", "the owner is asked about the exact command");
+ok(calls.some(c => c.tool === "send_message" && /asked my owner/.test(c.args.content) && c.args.reply_to === "g-ls"), "Bob is told");
+ch.onPromptEnd(G, "sess-LS"); await sleep(10);
+await ch.applyChatEvent({ type: "action.decided", request_id: "req-ls", decision: "allowed" });
+await sleep(10);
+ok(inbound.length === nGQ + 2 && /Your owner OK'd this for Bob: ls\./.test(inbound.at(-1).text) && inbound.at(-1).text.endsWith(lsEnv.text), "on the OK, the message runs again");
+ch.onPromptStart(G, "sess-LS2", "g-ls");
+const r2 = ch.runs.get("sess-LS2");
+ch.onToolCall(G, { sessionId: "sess-LS2", toolCallId: "ls2", kind: "execute", title: "ls", status: "in_progress" });
+ok(!r2.blocked, "the OK'd command runs");
+ch.onToolCall(G, { sessionId: "sess-LS2", toolCallId: "ls3", kind: "execute", title: "cat secrets.txt", status: "in_progress" });
+await sleep(20);
+ok(r2.blocked && calls.some(c => c.tool === "send_message" && /without my owner's OK/.test(c.args.content)), "a different command isn't covered, and there's no second re-run");
+ch.onPromptEnd(G, "sess-LS2"); await sleep(10);
 // The owner in the group: their request is confirmed on their card.
 calls.length = 0;
 await gmsg({ id: "g-5", user_id: "owner-1", sender: { user_id: "owner-1", name: "Ann", username: "ann" }, content: "@qwenbot run the tests" });

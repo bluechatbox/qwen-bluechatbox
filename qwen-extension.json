@@ -1,6 +1,6 @@
 {
   "name": "bluechatbox",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Chat with Qwen Code from the BlueChatBox app on iPhone, Android, Mac and web",
   "channels": {
     "bluechatbox": {

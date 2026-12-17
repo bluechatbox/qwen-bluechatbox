@@ -29093,7 +29093,7 @@ import fs3 from "node:fs";
 import os2 from "node:os";
 import path3 from "node:path";
 var DEFAULT_BASE = "https://bluechatbox.com";
-var PLUGIN_VERSION = "0.4.0";
+var PLUGIN_VERSION = "0.4.1";
 var hooks = {};
 var dirOverride;
 function setStateDir(dir) {
@@ -31640,6 +31640,12 @@ var BlueChatBoxChannel = class extends ChannelBase {
   // chat -> notes for the agent's next turn there
   groupAsk = /* @__PURE__ */ new Map();
   // group -> who the next turn there is for
+  groupEnvelopes = /* @__PURE__ */ new Map();
+  // group message id -> what was passed to Qwen Code (for a re-run)
+  preOk = /* @__PURE__ */ new Map();
+  // group -> command the owner OK'd for the next turn
+  reran = /* @__PURE__ */ new Set();
+  // group messages already run again after an OK
   groupTurns = /* @__PURE__ */ new Set();
   // groups the agent has had a turn in (rules said once)
   checkedDesc = /* @__PURE__ */ new Map();
@@ -32041,6 +32047,9 @@ ${card}` : card : parsed.text;
       r.group = this.groupAsk.get(chatId) ?? { chatId, userId: "", name: "", fromOwner: false };
       this.groupAsk.delete(chatId);
       r.replyTo = messageId;
+      const ok = this.preOk.get(chatId);
+      this.preOk.delete(chatId);
+      if (ok && ok.userId === r.group.userId) r.okTitles = /* @__PURE__ */ new Set([ok.title]);
     }
     this.runs.set(sessionId, r);
     const t = this.typing(chatId);
@@ -32119,10 +32128,11 @@ ${card}` : card : parsed.text;
     }
     if (r.group && !r.group.fromOwner && !r.blocked && ["execute", "edit", "delete", "move"].includes(event.kind) && (event.status === "in_progress" || event.status === "completed") && !(r.started_calls ??= /* @__PURE__ */ new Set()).has(event.toolCallId)) {
       r.started_calls.add(event.toolCallId);
-      if ((r.okd ?? 0) > 0) r.okd = (r.okd ?? 1) - 1;
+      if (r.okTitles?.has(String(event.title ?? ""))) r.okTitles.delete(String(event.title ?? ""));
+      else if ((r.okd ?? 0) > 0) r.okd = (r.okd ?? 1) - 1;
       else {
         r.blocked = true;
-        void this.blockGroupTurn(r, "I can't run that for you without my owner's OK.");
+        void this.askAndRerun(r, { kind: String(event.kind ?? ""), title: String(event.title ?? "") });
         return;
       }
     }
@@ -32152,6 +32162,57 @@ ${card}` : card : parsed.text;
       await this.send(r.chat, `Sorry ${r.group?.name ?? ""}, ${why ?? "I can only look at files or search for my owner."}`.replace("  ", " "), void 0, r.replyTo);
     } catch {
     }
+  }
+  // A command Qwen Code ran without asking (it allows read-only ones like `ls` on its own) for someone else in a
+  // group: the turn is stopped, the owner is asked on their card about that exact command, and if they allow it
+  // the message is run again with that one command allowed. Once per message.
+  async askAndRerun(r, call) {
+    r.state = "stopped";
+    try {
+      await this.requestActivePromptCancellation(r.sessionId, "cancel_command");
+    } catch {
+    }
+    await this.resetSession(r.chat, this.groupSender(r.chat));
+    const who = r.group, name = who.name || "there", mid = r.replyTo;
+    const say = async (t) => {
+      try {
+        await this.send(r.chat, t, void 0, mid);
+      } catch {
+      }
+    };
+    const env = mid ? this.groupEnvelopes.get(mid) : void 0;
+    if (!env || !mid || this.reran.has(mid) || !who.userId) {
+      await say(`Sorry ${name}, I can't run that for you without my owner's OK.`);
+      return;
+    }
+    const rerun = () => {
+      this.reran.add(mid);
+      if (this.reran.size > 200) this.reran.delete(this.reran.values().next().value);
+      this.preOk.set(r.chat, { title: call.title, userId: who.userId });
+      this.groupAsk.set(r.chat, who);
+      this.handleInbound({ ...env, text: `[Your owner OK'd this for ${name}: ${call.title.slice(0, 300)}. Run exactly that; anything else needs a new OK.]
+${env.text}` }).catch((e) => log(`couldn't run a group request again: ${excerpt(String(e?.message ?? e), 120)}`));
+    };
+    let res;
+    try {
+      res = await askOwner(this.client, who, call.title, false, call);
+    } catch (e) {
+      log(`ask_owner failed: ${e?.message ?? e}`);
+      res = "declined";
+    }
+    if (res === "allowed") {
+      rerun();
+      return;
+    }
+    if (res === "declined") {
+      await say(`Sorry ${name}, my owner doesn't allow that for you.`);
+      return;
+    }
+    await say(`I've asked my owner about that, ${name}. I'll go ahead once they OK it.`);
+    waitFor(res.pending, (ok) => {
+      if (ok === true) rerun();
+      else void say(ok === "expired" ? `Sorry ${name}, my owner didn't get to that in time, so I couldn't do it.` : `Sorry ${name}, my owner didn't OK that.`);
+    });
   }
   /** Starts a chat's conversation afresh without a notice in the chat (Qwen Code's /clear, muted). */
   async resetSession(chatId, senderId) {
@@ -32579,6 +32640,10 @@ ${m.your_person_instructions}]
       ...referencedText ? { referencedText } : {},
       ...attachments.length ? { attachments } : {}
     };
+    if (group) {
+      this.groupEnvelopes.set(id, envelope);
+      if (this.groupEnvelopes.size > 30) this.groupEnvelopes.delete(this.groupEnvelopes.keys().next().value);
+    }
     this.handleInbound(envelope).catch(async (e) => {
       delete this.inflight()[id];
       this.saveInflight();
