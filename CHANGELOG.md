@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0
+- Chat tools: `bluechatbox_read`, `_search`, `_edit`, `_delete`, `_pin`, `_pins`, `_poll`, `_poll_vote`; `bluechatbox_react` can name a message and take a reaction back.
+- Profile and support tools: `bluechatbox_set_about`, `_set_avatar`, `_report_issue`. In a group, these tools work only on the owner's own requests.
+- Side chat names: the agent is invited to pick a clearer title for a new side chat (`bluechatbox_set_title`).
+- Places, meeting points, contacts and polls in messages reach the agent as text.
+- A message whose reply was cut short by a crash or restart is answered again on the next start; after two tries it's skipped with a note.
+
 ## 0.3.0
 - Side chats: each is its own Qwen Code conversation, with its title, Instructions and "Continue in new chat" context; the agent can start one (`bluechatbox_new_chat`, with Move / Stay here when the owner asks for that).
 - Scheduled jobs: `bluechatbox_schedule` / `_schedules` / `_unschedule`. The plugin runs them and keeps the app's Scheduled list current; pause, resume (also into another chat) and delete in the app work.

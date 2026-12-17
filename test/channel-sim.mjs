@@ -355,6 +355,95 @@ const heard = await voice.transcribe(wav, "audio/mp4", { transcription: "groq", 
 globalThis.fetch = realFetch;
 ok(heard === "remind me to call mum" && /groq\.com/.test(sentTo.url) && sentTo.auth === "Bearer gk" && sentTo.model === "whisper-large-v3-turbo", "transcribed with the owner's key");
 
+// ---- 0.4.0: cards, chat actions, profile tools, names, crash recovery ---------------------------------------
+await msg({ id: "loc-1", content: "", location: { lat: 37.7749, lng: -122.4194, name: "Ferry Building" }, meeting_point: true });
+ok(/\[Meeting point: 37\.774900, -122\.419400 \(Ferry Building\), map: https:\/\/www\.openstreetmap\.org/.test(inbound.at(-1).text), "a meeting point reaches the agent as text");
+await msg({ id: "ct-1", content: "here's Sam", contact: { username: "sam_demo", name: "Sam Rivera", user_id: "x" } });
+ok(/here's Sam\n\[Contact: Sam Rivera \(@sam_demo on BlueChatBox\)\]/.test(inbound.at(-1).text), "a contact card");
+await msg({ id: "pl-1", content: "", poll: { question: "Lunch?", options: [{ id: 1, text: "Tacos", votes: 2 }, { id: 2, text: "Ramen" }] } });
+ok(/\[Poll: Lunch\? — 1\. Tacos \(2\); 2\. Ramen\]/.test(inbound.at(-1).text), "a poll card");
+
+calls.length = 0;
+const fake = ch.client.call;
+ch.client.call = async (tool, args) => {
+  if (tool === "read_messages") { calls.push({ tool, args }); return { messages: [
+    { id: "x1", seq: 1, type: "post", content: "hello", author: "Ann", is_ai: false, pinned: true },
+    { id: "x2", seq: 2, type: "post", content: "hi Ann", author: "Qwen Code", is_ai: true },
+    { id: "x2e", seq: 3, type: "edit", content: "hi Ann!", is_ai: true },
+  ] }; }
+  if (tool === "search_messages") { calls.push({ tool, args }); return { results: [{ message_id: "x1", content: "hello", author: "Ann", is_ai: false }] }; }
+  if (tool === "create_poll") { calls.push({ tool, args }); return { message: { id: "poll-1" } }; }
+  return fake(tool, args);
+};
+ch.onPromptStart("chat-1", "sess-T", "t");
+const read = JSON.parse(await ch.toolRequest("read", { limit: 5 }));
+ok(read.messages.length === 2 && read.messages[0].pinned && read.messages[1].from_you && calls[0].args.chat_id === "chat-1", "read: the chat, without edit rows");
+ok(JSON.parse(await ch.toolRequest("search", { query: "hello" }))[0].id === "x1", "search");
+await ch.toolRequest("edit", { message_id: "x2", text: "hi Ann, edited" });
+ok(calls.at(-1).tool === "edit_message" && calls.at(-1).args.content === "hi Ann, edited", "edit");
+await ch.toolRequest("delete", { message_id: "x2" });
+ok(calls.at(-1).tool === "delete_message", "delete");
+await ch.toolRequest("pin", { message_id: "x1", unpin: true });
+ok(calls.at(-1).tool === "pin_message" && calls.at(-1).args.unpin === true, "unpin");
+ok(JSON.parse(await ch.toolRequest("pins", {}))[0].id === "x1", "pins");
+await ch.toolRequest("poll", { question: "Lunch?", options: ["Tacos", "Ramen"], duration_hours: 5, multiple: true });
+ok(calls.at(-1).tool === "create_poll" && calls.at(-1).args.ends_after === "8h" && calls.at(-1).args.multiple === true && calls.at(-1).args.chat_id === "chat-1", "poll");
+await ch.toolRequest("poll_vote", { message_id: "poll-1", options: [2, 2, 11] });
+ok(calls.at(-1).tool === "vote_poll" && calls.at(-1).args.option_ids.join() === "2", "poll vote (1-based, checked)");
+await ch.toolRequest("react", { emoji: "👍", message_id: "x1", remove: true });
+ok(calls.at(-1).tool === "react_to_message" && calls.at(-1).args.remove === true && calls.at(-1).args.message_id === "x1", "react to a given message, or take it back");
+await ch.toolRequest("set_about", { about: "Helps Ann with code" });
+ok(calls.at(-1).tool === "set_about", "set_about");
+await ch.toolRequest("set_avatar", { url: "http://x/y.png" }).then(() => ok(false, "avatar needs https"), () => ok(true, "avatar needs https"));
+await ch.toolRequest("set_avatar", { url: "https://example.com/a.png" });
+ok(calls.at(-1).tool === "set_avatar", "set_avatar");
+await ch.toolRequest("report_issue", { kind: "bug", title: "x", details: "y" });
+ok(calls.at(-1).tool === "report_issue" && calls.at(-1).args.kind === "bug", "report_issue");
+await ch.toolRequest("set_title", { title: "Lunch plans" }).then(() => ok(false, "set_title only in a side chat"), () => ok(true, "set_title only in a side chat"));
+ch.onPromptEnd("chat-1", "sess-T"); await sleep(10);
+// In a group turn someone else started, the owner's tools are refused; reacting to the group's messages is fine.
+gr.noteSeen(G, "g-77");
+await gmsg({ id: "g-77", content: "@qwenbot hello" });
+ch.onPromptStart(G, "sess-GX", "g-77");
+await ch.toolRequest("read", {}).then(() => ok(false, "owner tools refused for others"), e => ok(/Only your owner/.test(e.message), "owner tools refused for others"));
+await ch.toolRequest("send", { text: "x" }).then(() => ok(false, "send refused for others"), () => ok(true, "send refused for others"));
+await ch.toolRequest("react", { emoji: "👋" });
+ok(calls.at(-1).tool === "react_to_message" && calls.at(-1).args.message_id === "g-77", "react in the group for anyone");
+await ch.toolRequest("react", { emoji: "👋", message_id: "x1" }).then(() => ok(false, "react elsewhere refused"), () => ok(true, "react elsewhere refused"));
+ch.onPromptEnd(G, "sess-GX"); await sleep(10);
+ch.client.call = fake;
+
+// Side chat names: the agent is invited to pick a better title, and can set one.
+const SIDE2 = "bbbbbbbb-cccc-4ddd-8eee-ffffffffffff";
+await ch.applyChatEvent({ type: "chat.created", chat_id: SIDE2, title: "" });
+await msg({ id: "n-1", chat_id: SIDE2, content: "hey can you help me compare a few travel strollers for a toddler" });
+ok(/titled "Help me compare a few travel strollers…"/.test(inbound.at(-1).text) && /bluechatbox_set_title/.test(inbound.at(-1).text), "the agent is invited to name a new side chat");
+await msg({ id: "n-2", chat_id: SIDE2, content: "and car seats?" });
+ok(!/bluechatbox_set_title/.test(inbound.at(-1).text), "only on the first message");
+ch.onPromptStart(SIDE2, "sess-SN", "n-2");
+calls.length = 0;
+ok(/now called "Travel strollers"/.test(await ch.toolRequest("set_title", { title: "Travel strollers" })) && calls.at(-1).args.chat_id === SIDE2, "set_title renames the side chat");
+ch.onPromptEnd(SIDE2, "sess-SN"); await sleep(10);
+
+// Crash recovery: a message whose turn never ended is answered again after a restart; twice → skipped.
+ch.inflight()["lost-1"] = { chat: "chat-1", seq: 50, tries: 1, at: Date.now() };
+ch.inflight()["lost-2"] = { chat: "chat-1", seq: 51, tries: 2, at: Date.now() };
+calls.length = 0;
+const nR = inbound.length;
+ch.client.call = async (tool, args) => {
+  if (tool === "read_messages") return { messages: [{ id: "lost-1", seq: 50, author: "Ann", is_ai: false, from_owner: true, content: "the long question" }] };
+  return fake(tool, args);
+};
+await ch.replayInflight(sig);
+ch.client.call = fake;
+ok(inbound.length === nR + 1 && inbound.at(-1).text === "the long question" && ch.inflight()["lost-1"].tries === 2, "an unfinished message is answered again");
+ok(!ch.inflight()["lost-2"] && calls.some(c => c.tool === "send_message" && /couldn't answer that message/.test(c.args.content) && c.args.reply_to === "lost-2"), "one tried twice is skipped, with a note");
+ch.onPromptStart("chat-1", "sess-R", "lost-1");
+ch.onPromptEnd("chat-1", "sess-R"); await sleep(10);
+ok(!ch.inflight()["lost-1"], "a finished turn clears it");
+await msg({ id: "z-1", content: "fresh" });
+ok(ch.inflight()["z-1"]?.tries === 1, "a new message is tracked until its turn ends");
+
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`${pass}/${pass + fail} passed`);
 process.exit(fail ? 1 : 0);

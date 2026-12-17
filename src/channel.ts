@@ -16,7 +16,7 @@ import { E2e } from "./e2e.js";
 import * as gr from "./groups.js";
 import * as jb from "./jobs.js";
 import { serve, writeStatePointer } from "./local-ipc.js";
-import { downloadAttachment, parseAttachments, readLocalFile } from "./media.js";
+import { cardText, downloadAttachment, parseAttachments, readLocalFile } from "./media.js";
 import { connectAgent } from "./setup.js";
 import * as sc from "./sidechats.js";
 import { bcbBullets, excerpt, splitText, titleFrom, toolStatus } from "./text.js";
@@ -101,6 +101,44 @@ export class BlueChatBoxChannel extends ChannelBase {
   private ipc?: Server;
   private timers: ReturnType<typeof setInterval>[] = [];
 
+  // Messages handed to Qwen Code whose turn hasn't ended, kept with the sign-in so that a crash or restart
+  // mid-reply answers them again afterwards. One that was tried twice is skipped with a short note.
+  private inflight(): Record<string, { chat: string; seq?: number; tries: number; at: number }> {
+    if (!this.creds) return {};
+    return ((this.creds as any).inflight ??= {});
+  }
+  private saveInflight() { try { if (this.creds) saveCreds(this.creds); } catch {} }
+  private settleInflight(chat: string, until: number) {
+    const f = this.inflight(); let changed = false;
+    for (const [id, x] of Object.entries(f)) if (x.chat === chat && x.at <= until) { delete f[id]; changed = true; }
+    if (changed) this.saveInflight();
+  }
+  private async replayInflight(signal: AbortSignal) {
+    const f = this.inflight(), c = this.client!;
+    const ids = Object.keys(f);
+    if (!ids.length) return;
+    const byChat = new Map<string, any[]>();
+    for (const id of ids) {
+      const x = f[id];
+      if (x.tries >= 2) {
+        delete f[id];
+        log(`skipping message ${id} after ${x.tries} tries`);
+        try { await this.send(x.chat, "Sorry, I couldn't answer that message. Please send it again or rephrase it.", undefined, id); } catch {}
+        continue;
+      }
+      let msgs = byChat.get(x.chat);
+      if (!msgs) { try { msgs = extractMessages(await c.call("read_messages", { chat_id: x.chat, limit: 100 }, signal)); } catch { msgs = []; } byChat.set(x.chat, msgs); }
+      const found = msgs.find((y: any) => String(y.id ?? y.message_id) === id);
+      // read_messages leaves out the chat and the sender: only the owner's messages in the owner's chats are
+      // answered again (a group message's sender can't be checked from here).
+      if (!found || !this.isOwnerChat(x.chat) || found.is_ai || found.from_owner !== true) { delete f[id]; continue; }
+      const m = { ...found, chat_id: x.chat, user_id: this.creds!.ownerUserId, ...(typeof x.seq === "number" && found.seq === undefined ? { seq: x.seq } : {}) };
+      log(`answering message ${id} again after a restart`);
+      try { await this.onMessage(m, signal); } catch {}
+    }
+    this.saveInflight();
+  }
+
   constructor(name: string, config: BlueChatBoxConfig & Record<string, unknown>, bridge: ChannelAgentBridge, options?: ChannelBaseOptions) {
     super(name, config, bridge, options);
     this.cfg = config;
@@ -131,7 +169,13 @@ export class BlueChatBoxChannel extends ChannelBase {
     void this.pollLoop(this.loop.signal);
   }
 
+  private stopping = false;
   async disconnect(): Promise<void> {
+    // Stopped mid-reply: the message is answered again after the restart, and the restart isn't a failed try.
+    this.stopping = true;
+    const f = this.inflight();
+    for (const r of this.runs.values()) for (const x of Object.values(f)) if (x.chat === r.chat && x.at <= r.started) x.tries = Math.max(0, x.tries - 1);
+    this.saveInflight();
     this.loop?.abort(); this.loop = undefined;
     for (const t of this.timers) clearInterval(t);
     this.timers = [];
@@ -184,11 +228,30 @@ export class BlueChatBoxChannel extends ChannelBase {
     await this.send(chatId, t);
   }
 
-  /** The chat the agent is working in when one of its tools is called (its newest run), else the main chat. */
-  private currentChat(): string {
+  /** The run the agent is working on when one of its tools is called (its newest), if any. */
+  private currentRun(): Run | undefined {
     let best: Run | undefined;
     for (const r of this.runs.values()) if (!best || r.started > best.started) best = r;
-    return best?.chat ?? this.creds!.ownerChatId!;
+    return best;
+  }
+  /** The chat the agent is working in when one of its tools is called, else the main chat. */
+  private currentChat(): string { return this.currentRun()?.chat ?? this.creds!.ownerChatId!; }
+  /** Tools that act for the owner: never during a group turn someone else started. */
+  private ownerTurn() {
+    const r = this.currentRun();
+    if (r?.group && !r.group.fromOwner) throw new Error("Only your owner can ask for this. Tell them politely you can't do that for them.");
+  }
+  /** A message as the agent sees it in read and search results. */
+  private slim(m: any) {
+    const parsed = parseAttachments(String(m?.content ?? ""));
+    const card = cardText(m);
+    const text = card ? (parsed.text ? `${parsed.text}\n${card}` : card) : parsed.text;
+    return {
+      id: m?.id ?? m?.message_id, seq: m?.seq, time: m?.created_at, author: m?.author ?? m?.author_name ?? m?.sender?.name,
+      from_you: m?.is_ai !== undefined ? !!m.is_ai : (m?.author === this.creds?.agentName),
+      text: text || (parsed.items.length ? `[${parsed.items.length} attachment${parsed.items.length > 1 ? "s" : ""}]` : ""),
+      ...(m?.reply_to ? { reply_to: m.reply_to } : {}), ...(m?.pinned ? { pinned: true } : {}),
+    };
   }
 
   // ---- The agent's tools (dist/mcp.js) ----------------------------------------------------------------
@@ -200,12 +263,14 @@ export class BlueChatBoxChannel extends ChannelBase {
     switch (op) {
       case "ping": return "ok";
       case "send": {
+        this.ownerTurn();
         const text = String(args.text ?? "").trim();
         if (!text) throw new Error("Nothing to send.");
         await this.send(ownerHere, text);
         return "Sent to your owner in BlueChatBox.";
       }
       case "send_file": {
+        this.ownerTurn();
         const f = readLocalFile(String(args.path ?? ""), typeof args.cwd === "string" ? args.cwd : this.config.cwd || process.cwd());
         await c.call("send_file", { chat_id: ownerHere, data_base64: f.data, filename: f.filename, ...(f.mime ? { mime_type: f.mime } : {}), ...(args.caption ? { caption: String(args.caption) } : {}) });
         return `Sent ${f.filename} to your owner in BlueChatBox.`;
@@ -217,17 +282,113 @@ export class BlueChatBoxChannel extends ChannelBase {
         return "The buttons will appear under your reply. Now write the question in your reply.";
       }
       case "react": {
-        const mid = this.lastInbound.get(here);
-        if (!mid) throw new Error("There's no BlueChatBox message to react to yet.");
-        await c.call("react_to_message", { message_id: mid, emoji: String(args.emoji ?? "👍") });
-        return `Reacted with ${args.emoji}.`;
+        const group = !this.isOwnerChat(here);
+        const mid = args.message_id ? String(args.message_id) : this.lastInbound.get(here);
+        if (!mid) throw new Error("There's no BlueChatBox message to react to yet. Give a message_id.");
+        if (group && !gr.inGroup(here, mid)) throw new Error("You can only react to messages in this group here.");
+        if (!group) this.ownerTurn();
+        await c.call("react_to_message", { message_id: mid, emoji: String(args.emoji ?? "👍"), ...(args.remove ? { remove: true } : {}) });
+        return args.remove ? "Reaction removed." : `Reacted with ${args.emoji}.`;
+      }
+      case "read": {
+        this.ownerTurn();
+        const limit = Math.min(Math.max(Number(args.limit) || 20, 1), 100);
+        const before = Number(args.before) > 0 ? Math.floor(Number(args.before)) : undefined;
+        // BlueChatBox counts edits toward the limit (a streamed reply has many), so ask for more and trim.
+        const r: any = await c.call("read_messages", { chat_id: here, limit: Math.min(100, limit * 4), ...(before ? { before_seq: before } : {}) });
+        const msgs = extractMessages(r).filter((m: any) => m?.type !== "edit").slice(-limit).map(m => this.slim(m));
+        return JSON.stringify({ messages: msgs, note: "Oldest first; from_you marks your own messages. Pass before=<seq of the oldest> to read further back." });
+      }
+      case "search": {
+        this.ownerTurn();
+        const q = String(args.query ?? "").trim();
+        if (!q) throw new Error("Give some words to look for.");
+        const r: any = await c.call("search_messages", { query: q.slice(0, 200), chat_id: here, limit: Math.min(Math.max(Number(args.limit) || 10, 1), 50) });
+        const items = (r?.results ?? r?.messages ?? []).map((m: any) => this.slim({ ...m, id: m.message_id ?? m.id }));
+        return items.length ? JSON.stringify(items) : "No messages found.";
+      }
+      case "edit": {
+        this.ownerTurn();
+        if (!args.message_id || !String(args.text ?? "").trim()) throw new Error("Give message_id and the whole new text.");
+        await c.call("edit_message", { message_id: String(args.message_id), content: String(args.text) });
+        return "Edited.";
+      }
+      case "delete": {
+        this.ownerTurn();
+        if (!args.message_id) throw new Error("Give message_id.");
+        await c.call("delete_message", { message_id: String(args.message_id) });
+        return "Deleted.";
+      }
+      case "pin": {
+        this.ownerTurn();
+        if (!args.message_id) throw new Error("Give message_id.");
+        await c.call("pin_message", { message_id: String(args.message_id), ...(args.unpin ? { unpin: true } : {}) });
+        return args.unpin ? "Unpinned." : "Pinned.";
+      }
+      case "pins": {
+        this.ownerTurn();
+        const r: any = await c.call("read_messages", { chat_id: here, limit: 100 });
+        const pinned = extractMessages(r).filter((m: any) => m?.pinned).map(m => this.slim(m));
+        return pinned.length ? JSON.stringify(pinned) : "Nothing is pinned in the last 100 messages.";
+      }
+      case "poll": {
+        this.ownerTurn();
+        const question = String(args.question ?? "").trim();
+        const options = (Array.isArray(args.options) ? args.options : []).map((x: unknown) => String(x).trim()).filter(Boolean);
+        if (!question || options.length < 2) throw new Error("A poll needs a question and at least two options.");
+        const hours = Number(args.duration_hours) || 0;
+        const steps: [number, string][] = [[1, "1h"], [4, "4h"], [8, "8h"], [24, "24h"], [72, "3d"], [168, "1w"]];
+        const ends = hours ? (steps.find(([h]) => hours <= h) ?? steps[steps.length - 1])[1] : undefined;
+        const r: any = await c.call("create_poll", { chat_id: here, question: question.slice(0, 300), options: options.slice(0, 10),
+          ...(args.multiple ? { multiple: true } : {}), ...(ends ? { ends_after: ends } : {}) });
+        if (!this.isOwnerChat(here)) gr.noteSent(here, messageIdOf(r));
+        return `Poll posted (message id ${messageIdOf(r)}).${options.length > 10 ? " BlueChatBox polls take up to 10 options; extra ones were dropped." : ""}`;
+      }
+      case "poll_vote": {
+        this.ownerTurn();
+        const ids = [...new Set((Array.isArray(args.options) ? args.options : [args.options]).map(Number).filter((n: number) => Number.isInteger(n) && n >= 1 && n <= 10))];
+        if (!args.message_id || !ids.length) throw new Error("Give the poll's message_id and the option numbers (1-based).");
+        await c.call("vote_poll", { message_id: String(args.message_id), option_ids: ids });
+        return `Voted for option ${ids.join(", ")}.`;
+      }
+      case "set_title": {
+        this.ownerTurn();
+        if (!sc.isSideChat(here)) throw new Error("Only a side chat can be renamed this way (you're not in one).");
+        const t = sc.cut(String(args.title ?? ""), 60);
+        if (!t) throw new Error("Give a title.");
+        await c.call("set_chat_title", { chat_id: here, title: t });
+        const ch = sc.side.chats.get(here); if (ch) ch.title = t;
+        return `This chat is now called "${t}".`;
+      }
+      case "set_about": {
+        this.ownerTurn();
+        await c.call("set_about", { about: String(args.about ?? "").slice(0, 300) });
+        return args.about ? "About line updated." : "About line cleared.";
+      }
+      case "set_avatar": {
+        this.ownerTurn();
+        let u: URL;
+        try { u = new URL(String(args.url)); } catch { throw new Error("Give a public https image URL."); }
+        if (u.protocol !== "https:") throw new Error("The image URL must start with https://");
+        await c.call("set_avatar", { url: u.toString() });
+        return "Profile picture updated. Your owner has been told and can undo it.";
+      }
+      case "report_issue": {
+        this.ownerTurn();
+        const kind = args.kind === "suggestion" ? "suggestion" : "bug";
+        const title = String(args.title ?? "").trim().slice(0, 200);
+        if (!title) throw new Error("Give a title.");
+        await c.call("report_issue", { kind, title, ...(args.details ? { details: String(args.details).slice(0, 3500) } : {}), ...(args.where ? { where: String(args.where).slice(0, 200) } : {}) });
+        return "Sent to the BlueChatBox team.";
       }
       case "new_chat": {
+        this.ownerTurn();
         if (!this.isOwnerChat(here)) throw new Error("New chats can be started only from a chat with your owner.");
         return sc.startSideChat(c, here, String(args.title ?? ""), String(args.first_message ?? ""), args.question ? String(args.question) : undefined,
           async (chat, text, buttons) => messageIdOf(await this.send(chat, text, buttons)));
       }
       case "schedule": {
+        this.ownerTurn();
         if (!this.isOwnerChat(here)) throw new Error("Jobs can be scheduled only from a chat with your owner.");
         const j = jb.addJob(String(args.title ?? ""), String(args.prompt ?? ""), here, { cron: args.cron, every_minutes: args.every_minutes, at: args.at });
         this.jobsDirty = true; void this.reportJobs();
@@ -239,6 +400,7 @@ export class BlueChatBoxChannel extends ChannelBase {
         return l.map(j => `${j.id}: "${j.title}" — ${jb.describe(j.schedule)}${j.paused ? " (paused)" : j.nextRun ? `, next ${new Date(j.nextRun).toLocaleString()}` : ""}${j.chatId !== main ? ` in side chat "${sc.chatTitle(j.chatId)}"` : ""}`).join("\n");
       }
       case "unschedule": {
+        this.ownerTurn();
         const id = String(args.job_id ?? "");
         const j = jb.findJob(id);
         if (!j || !jb.removeJob(id)) throw new Error(`No job ${id}`);
@@ -277,6 +439,7 @@ export class BlueChatBoxChannel extends ChannelBase {
     this.choices.delete(chatId);
     const r = this.runs.get(sessionId);
     if (r) this.runs.delete(sessionId);
+    if (!this.stopping) this.settleInflight(chatId, r?.started ?? Date.now());
     void this.finishStreams(chatId).then(() => r && this.finishRun(r, r.state ?? "done"));
   }
 
@@ -573,6 +736,8 @@ export class BlueChatBoxChannel extends ChannelBase {
     if (group) gr.noteSeen(chatId, id);
     const raw = String(m.content ?? m.text ?? "");
     let { text, items } = parseAttachments(raw);
+    const card = cardText(m);
+    if (card) text = text ? `${text}\n${card}` : card;
     // The owner answered a "start a new chat?" question with a button. In an encrypted chat it counts only when
     // the decrypted text is that button's own reply.
     if (sealed) { delete m.button_index; if (!["move", "stay here"].includes(raw.replace(/\s+/g, " ").trim().toLowerCase())) delete m.answered_button; }
@@ -635,16 +800,25 @@ export class BlueChatBoxChannel extends ChannelBase {
     } else {
       const isSide = chatId !== cr.ownerChatId;
       const context = isSide ? sc.takeContext(chatId) : undefined;
-      if (isSide && sc.needsTitle(chatId)) void sc.autoTitle(c, chatId, text);
-      if (!/^\/[a-z]/i.test(text.trim())) body = `${await this.sideDescription(chatId, isSide)}${context ? context + "\n" : ""}${this.takeNotes(chatId)}${text}`;
+      let nameHint = "";
+      if (isSide && sc.needsTitle(chatId)) {
+        void sc.autoTitle(c, chatId, text);
+        const t = titleFrom(text);
+        nameHint = `[This new chat was titled "${t ?? "New chat"}" from your owner's first words. If a clearer 2 to 5 word title fits the topic, set it with bluechatbox_set_title. Don't mention this.]\n`;
+      }
+      if (!/^\/[a-z]/i.test(text.trim())) body = `${await this.sideDescription(chatId, isSide)}${context ? context + "\n" : ""}${nameHint}${this.takeNotes(chatId)}${text}`;
     }
     this.inboundText.set(id, text); if (this.inboundText.size > 50) this.inboundText.delete(this.inboundText.keys().next().value!);
+    const fl = this.inflight();
+    fl[id] = { chat: chatId, ...(typeof m.seq === "number" ? { seq: m.seq } : {}), tries: (fl[id]?.tries ?? 0) + 1, at: Date.now() };
+    this.saveInflight();
     const envelope: Envelope = {
       channelName: this.name, senderId: senderId!, senderName: name, chatId,
       text: body || "(sent a file)", messageId: id, isGroup: false, isMentioned: group, isReplyToBot: false,
       ...(referencedText ? { referencedText } : {}), ...(attachments.length ? { attachments } : {}),
     };
     this.handleInbound(envelope).catch(async e => {
+      delete this.inflight()[id]; this.saveInflight();
       const detail = e?.data?.details ?? e?.data?.message;
       const why = excerpt(String(e?.message ?? e) + (typeof detail === "string" && detail ? ` (${detail})` : ""), 300);
       log(`couldn't pass a message to Qwen Code: ${why}`);
@@ -871,6 +1045,8 @@ export class BlueChatBoxChannel extends ChannelBase {
     } catch (err: any) { log(`encryption: ${excerpt(String(err?.message ?? err), 160)}`); }
     // Side chats (titles, Instructions, branch quotes) are fetched only now, with encryption set up.
     try { if (sc.side.on) await sc.refreshChats(client, signal); } catch {}
+    // A reply cut short by a crash or restart: answer that message again.
+    try { await this.replayInflight(signal); } catch (e: any) { log(`couldn't answer earlier messages again: ${excerpt(String(e?.message ?? e), 120)}`); }
     // Scheduled jobs: run what's due every 20 s, keep BlueChatBox's list current, and look for side chats turned on.
     let tick = 0;
     this.timers.push(setInterval(() => {

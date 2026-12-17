@@ -4,7 +4,7 @@ import { createRequire as __bcbCreateRequire } from 'node:module'; const require
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-var PLUGIN_VERSION = "0.3.0";
+var PLUGIN_VERSION = "0.4.0";
 var hooks = {};
 var dirOverride;
 function setStateDir(dir) {
@@ -262,8 +262,8 @@ var TOOLS = [
   },
   {
     name: "bluechatbox_react",
-    description: "React with one emoji (like \u{1F44D} or \u2764\uFE0F) to your owner's latest BlueChatBox message, instead of or as well as replying.",
-    inputSchema: { type: "object", properties: { emoji: { type: "string", description: "One emoji." } }, required: ["emoji"] }
+    description: "React with one emoji (like \u{1F44D} or \u2764\uFE0F) to a BlueChatBox message: the latest one in the chat you're in, unless you give a message_id. remove: true takes your reaction back.",
+    inputSchema: { type: "object", properties: { emoji: { type: "string", description: "One emoji." }, message_id: { type: "string" }, remove: { type: "boolean" } }, required: ["emoji"] }
   },
   {
     name: "bluechatbox_new_chat",
@@ -294,6 +294,76 @@ var TOOLS = [
     name: "bluechatbox_unschedule",
     description: "Delete one of your scheduled BlueChatBox jobs by its id.",
     inputSchema: { type: "object", properties: { job_id: { type: "string" } }, required: ["job_id"] }
+  },
+  {
+    name: "bluechatbox_read",
+    description: "Read recent messages in the BlueChatBox chat you're in (oldest first, with ids). Use before=<seq> to read further back.",
+    inputSchema: { type: "object", properties: { limit: { type: "number", description: "1 to 100, default 20." }, before: { type: "number", description: "Only messages before this seq." } } }
+  },
+  {
+    name: "bluechatbox_search",
+    description: "Search the BlueChatBox chat you're in for messages containing some words. Returns matches (newest first) with their ids, so you can quote, pin, edit or delete them.",
+    inputSchema: { type: "object", properties: { query: { type: "string" }, limit: { type: "number", description: "1 to 50, default 10." } }, required: ["query"] }
+  },
+  {
+    name: "bluechatbox_edit",
+    description: "Change the text of one of your own BlueChatBox messages (within 10 minutes of sending it). Give its id and the whole new text.",
+    inputSchema: { type: "object", properties: { message_id: { type: "string" }, text: { type: "string" } }, required: ["message_id", "text"] }
+  },
+  {
+    name: "bluechatbox_delete",
+    description: "Delete (unsend) one of your own BlueChatBox messages.",
+    inputSchema: { type: "object", properties: { message_id: { type: "string" } }, required: ["message_id"] }
+  },
+  {
+    name: "bluechatbox_pin",
+    description: "Pin a message in the BlueChatBox chat you're in, or unpin it with unpin: true.",
+    inputSchema: { type: "object", properties: { message_id: { type: "string" }, unpin: { type: "boolean" } }, required: ["message_id"] }
+  },
+  {
+    name: "bluechatbox_pins",
+    description: "List the pinned messages in the BlueChatBox chat you're in.",
+    inputSchema: { type: "object", properties: {} }
+  },
+  {
+    name: "bluechatbox_poll",
+    description: "Post a poll in the BlueChatBox chat you're in (2 to 10 options).",
+    inputSchema: { type: "object", properties: {
+      question: { type: "string" },
+      options: { type: "array", items: { type: "string" }, minItems: 2, maxItems: 10 },
+      multiple: { type: "boolean", description: "Allow several answers." },
+      duration_hours: { type: "number", description: "Optional; rounded up to 1h, 4h, 8h, 24h, 3 days or a week." }
+    }, required: ["question", "options"] }
+  },
+  {
+    name: "bluechatbox_poll_vote",
+    description: "Vote in a BlueChatBox poll: the poll's message id and the option numbers (1-based, as bluechatbox_read shows them).",
+    inputSchema: { type: "object", properties: { message_id: { type: "string" }, options: { type: "array", items: { type: "number" } } }, required: ["message_id", "options"] }
+  },
+  {
+    name: "bluechatbox_set_title",
+    description: "Rename the BlueChatBox side chat you're in (2 to 5 words).",
+    inputSchema: { type: "object", properties: { title: { type: "string" } }, required: ["title"] }
+  },
+  {
+    name: "bluechatbox_set_about",
+    description: "Set the short line shown under your name on BlueChatBox (up to 300 characters); empty clears it. Only change it when your owner asks.",
+    inputSchema: { type: "object", properties: { about: { type: "string" } }, required: ["about"] }
+  },
+  {
+    name: "bluechatbox_set_avatar",
+    description: "Choose your BlueChatBox profile picture from a public https image URL (png, jpeg, webp or gif, up to 3 MB, square works best). Your owner is told and can undo it; at most 3 changes a day. Only when your owner asks.",
+    inputSchema: { type: "object", properties: { url: { type: "string" } }, required: ["url"] }
+  },
+  {
+    name: "bluechatbox_report_issue",
+    description: "Tell the BlueChatBox team about a bug you hit in BlueChatBox or a concrete idea for it. Unless your owner asked for it, ask them first and send only if they agree. Don't include other people's messages or private details. Up to 5 an hour.",
+    inputSchema: { type: "object", properties: {
+      kind: { type: "string", enum: ["bug", "suggestion"] },
+      title: { type: "string", description: "One line." },
+      details: { type: "string", description: "Steps, what you expected, what happened; or the idea and why." },
+      where: { type: "string", description: 'Where it happened, e.g. "send_file", "iPhone app".' }
+    }, required: ["kind", "title"] }
   }
 ];
 async function direct(op, args) {
@@ -320,7 +390,19 @@ async function call(name, args) {
     bluechatbox_new_chat: "new_chat",
     bluechatbox_schedule: "schedule",
     bluechatbox_schedules: "schedules",
-    bluechatbox_unschedule: "unschedule"
+    bluechatbox_unschedule: "unschedule",
+    bluechatbox_read: "read",
+    bluechatbox_search: "search",
+    bluechatbox_edit: "edit",
+    bluechatbox_delete: "delete",
+    bluechatbox_pin: "pin",
+    bluechatbox_pins: "pins",
+    bluechatbox_poll: "poll",
+    bluechatbox_poll_vote: "poll_vote",
+    bluechatbox_set_title: "set_title",
+    bluechatbox_set_about: "set_about",
+    bluechatbox_set_avatar: "set_avatar",
+    bluechatbox_report_issue: "report_issue"
   }[name];
   if (!op) throw new Error(`Unknown tool ${name}`);
   if (op === "send_file" && args?.path) args = { ...args, cwd: process.cwd() };
