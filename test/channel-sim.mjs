@@ -469,6 +469,28 @@ ok(!ch.inflight()["lost-2"] && calls.some(c => c.tool === "send_message" && /cou
 ch.onPromptStart("chat-1", "sess-R", "lost-1");
 ch.onPromptEnd("chat-1", "sess-R"); await sleep(10);
 ok(!ch.inflight()["lost-1"], "a finished turn clears it");
+// Group messages come back too: the sender is author_user_id; it counts as addressed though it names no one.
+ch.inflight()["lost-g"] = { chat: G, tries: 1, at: Date.now() };
+ch.inflight()["lost-g2"] = { chat: G, tries: 1, at: Date.now() };
+ch.inflight()["lost-o"] = { chat: "chat-1", tries: 1, at: Date.now() };
+const nG2 = inbound.length;
+ch.client.call = async (tool, args) => {
+  if (tool === "read_messages" && args.chat_id === G) return { messages: [
+    { id: "lost-g", author: "Bob", author_user_id: "bob-1", is_ai: false, from_owner: false, content: "and what about 3+3?" },
+    { id: "lost-g2", author: "Bot", is_ai: true, content: "an agent's post" }] };
+  if (tool === "read_messages") return { messages: [{ id: "lost-o", author: "Eve", author_user_id: "eve-1", is_ai: false, from_owner: false, content: "not the owner" }] };
+  return fake(tool, args);
+};
+await ch.replayInflight(sig);
+ch.client.call = fake;
+const gRe = inbound.slice(nG2);
+ok(gRe.length === 1 && gRe[0].chatId === G && /\[Bob in the group\]: and what about 3\+3\?/.test(gRe[0].text), "an unfinished group message is answered again, as Bob's");
+ok(ch.runs.size >= 0 && !ch.inflight()["lost-g2"] && !ch.inflight()["lost-o"], "an agent's post, or a non-owner in the owner's chat, is dropped");
+ch.onPromptStart(G, "sess-RG", "lost-g");
+ok(ch.runs.get("sess-RG")?.group?.userId === "bob-1" && ch.runs.get("sess-RG").group.fromOwner === false, "the replayed group turn is Bob's (his rights, not the owner's)");
+ch.onPromptEnd(G, "sess-RG"); await sleep(10);
+await gmsg({ id: "g-noaddr", content: "and what about 3+3?" });
+ok(inbound.length === nG2 + 1, "the same words, sent fresh without naming the agent, stay background");
 await msg({ id: "z-1", content: "fresh" });
 ok(ch.inflight()["z-1"]?.tries === 1, "a new message is tracked until its turn ends");
 

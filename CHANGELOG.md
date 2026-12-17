@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.2
+- A group message whose reply was cut short by a crash or restart is answered again on the next start, as the person who sent it (with their rights, not the owner's). Before, only the owner's own chats were covered.
+- A meeting point reaches the agent as a meeting point, not as a plain location.
+
 ## 0.4.1
 - In a group, a read-only command Qwen Code runs without asking (like `ls`) for someone else now goes to the owner's card instead of being refused: if they allow it, the message runs again with exactly that command allowed.
 
