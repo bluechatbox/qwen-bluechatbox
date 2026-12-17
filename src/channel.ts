@@ -7,13 +7,16 @@
 import { ChannelBase } from "@qwen-code/channel-base";
 import type {
   ChannelAgentBridge, ChannelBaseOptions, ChannelConfig, ChannelOutputSegmentContext,
-  ChannelPermissionRequestContext, Envelope, ToolCallEvent, UserInputPresentationResult,
+  ChannelPermissionRequestContext, ChannelTaskLifecycleEvent, ChannelUserInputRequestContext, Envelope,
+  ToolCallEvent, UserInputPresentationResult,
 } from "@qwen-code/channel-base";
-import { BcbClient, loadCreds, messageIdOf, PLUGIN_VERSION, saveCreds, setStateDir, type Creds } from "./client.js";
+import type { Server } from "node:net";
+import { BcbClient, loadCreds, messageIdOf, PLUGIN_VERSION, saveCreds, setStateDir, stateDir, type Creds } from "./client.js";
 import { E2e } from "./e2e.js";
-import { downloadAttachment, parseAttachments } from "./media.js";
+import { serve, writeStatePointer } from "./local-ipc.js";
+import { downloadAttachment, parseAttachments, readLocalFile } from "./media.js";
 import { connectAgent } from "./setup.js";
-import { bcbBullets, excerpt, splitText, toolStatus } from "./text.js";
+import { bcbBullets, excerpt, splitText, titleFrom, toolStatus } from "./text.js";
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 const extractMessages = (r: any): any[] => Array.isArray(r) ? r : Array.isArray(r?.messages) ? r.messages : [];
@@ -50,8 +53,14 @@ class Typing {
   done() { this.quietUntil = Date.now() + 3000; this.status = undefined; return this.set(false); }
 }
 
-type Stream = { chat: string; mid?: string; text: string; shown: string; at: number; chain: Promise<unknown> };
-type PendingChoice = { labels: string[]; pick: (label: string) => Promise<void>; off: () => void };
+type Stream = { chat: string; mid?: string; text: string; shown: string; at: number; chain: Promise<unknown>;
+  hold?: boolean };   // buttons go under this reply: sent whole at the end (an edit can't add buttons)
+// A question in the chat waiting for the owner's answer: Qwen Code's approval requests and questions.
+type PendingChoice = { labels: string[]; anyText: boolean; pick: (text: string) => Promise<void>; off: () => void };
+// A reply the owner is waiting for. After 20 seconds it gets a task card with the current step and Stop.
+type Run = { id: string; sessionId: string; title: string; started: number; card?: string; step: string; sent: string;
+  cardTimer?: ReturnType<typeof setTimeout>; stepTimer?: ReturnType<typeof setInterval>;
+  state?: "done" | "stopped" | "failed" };
 
 export class BlueChatBoxChannel extends ChannelBase {
   private cfg: BlueChatBoxConfig;
@@ -70,6 +79,11 @@ export class BlueChatBoxChannel extends ChannelBase {
   private activeSession?: string;
   private streams = new Map<string, Stream>();
   private pending = new Map<string, PendingChoice>();   // tap buttons waiting for an answer (permission requests)
+  private choices?: string[];                            // buttons for the agent's next reply (bluechatbox_choices)
+  private lastInbound?: string;                          // the owner's latest message, for reactions
+  private tasksOn = false;                               // the owner's apps show task cards
+  private run?: Run;
+  private ipc?: Server;
 
   constructor(name: string, config: BlueChatBoxConfig & Record<string, unknown>, bridge: ChannelAgentBridge, options?: ChannelBaseOptions) {
     super(name, config, bridge, options);
@@ -90,16 +104,22 @@ export class BlueChatBoxChannel extends ChannelBase {
     this.creds = cr;
     this.client = new BcbClient(cr);
     const who: any = await this.client.call("whoami");
+    this.tasksOn = !!who?.features?.long_tasks;
     if (who?.owner?.user_id && cr.ownerUserId && who.owner.user_id !== cr.ownerUserId) throw new Error("BlueChatBox says this agent has a different owner now. Run the setup again.");
     log(`connected as "${who?.name ?? cr.agentName}" (owner ${cr.ownerName ?? cr.ownerUserId})`);
     this.typing = new Typing(this.client, cr.ownerChatId!);
+    // The agent's BlueChatBox tools (dist/mcp.js) reach this process through a private socket.
+    writeStatePointer(stateDir());
+    this.ipc = serve((op, args) => this.toolRequest(op, args));
     this.loop = new AbortController();
     void this.pollLoop(this.loop.signal);
   }
 
   async disconnect(): Promise<void> {
     this.loop?.abort(); this.loop = undefined;
+    this.ipc?.close(); this.ipc = undefined;
     this.stopTyping();
+    if (this.run) { const r = this.run; this.run = undefined; await this.finishRun(r, "stopped"); }
     for (const p of this.pending.values()) p.off();
     this.pending.clear();
     const e = this.e2e; this.e2e = undefined;
@@ -129,10 +149,41 @@ export class BlueChatBoxChannel extends ChannelBase {
     await this.send(chatId, t);
   }
 
+  // ---- The agent's tools (bluechatbox_send, _send_file, _choices, _react) ------------------------------
+  private async toolRequest(op: string, args: any): Promise<string> {
+    const c = this.client, chat = this.creds?.ownerChatId;
+    if (!c || !chat) throw new Error("BlueChatBox isn't connected.");
+    if (op === "ping") return "ok";
+    if (op === "send") {
+      const text = String(args.text ?? "").trim();
+      if (!text) throw new Error("Nothing to send.");
+      await this.send(chat, text);
+      return "Sent to your owner in BlueChatBox.";
+    }
+    if (op === "send_file") {
+      const f = readLocalFile(String(args.path ?? ""), typeof args.cwd === "string" ? args.cwd : this.config.cwd || process.cwd());
+      await c.call("send_file", { chat_id: chat, data_base64: f.data, filename: f.filename, ...(f.mime ? { mime_type: f.mime } : {}), ...(args.caption ? { caption: String(args.caption) } : {}) });
+      return `Sent ${f.filename} to your owner in BlueChatBox.`;
+    }
+    if (op === "choices") {
+      const list = (Array.isArray(args.choices) ? args.choices : []).map((x: unknown) => String(x).trim()).filter(Boolean).slice(0, 6);
+      if (list.length < 2) throw new Error("Give 2 to 6 answers.");
+      this.choices = list;
+      return "The buttons will appear under your reply. Now write the question in your reply.";
+    }
+    if (op === "react") {
+      if (!this.lastInbound) throw new Error("There's no BlueChatBox message to react to yet.");
+      await c.call("react_to_message", { message_id: this.lastInbound, emoji: String(args.emoji ?? "👍") });
+      return `Reacted with ${args.emoji}.`;
+    }
+    throw new Error(`Unknown request ${op}`);
+  }
+
   // ---- Typing and activity -----------------------------------------------------------------------------
-  protected override onPromptStart(chatId: string, sessionId: string): void {
+  protected override onPromptStart(chatId: string, sessionId: string, messageId?: string): void {
     this.activeSession = sessionId;
     if (!this.typing || chatId !== this.creds?.ownerChatId) return;
+    this.beginRun(sessionId, messageId);
     const t = this.typing;
     this.typingSince = Date.now();
     t.status = undefined;
@@ -143,9 +194,57 @@ export class BlueChatBoxChannel extends ChannelBase {
 
   protected override onPromptEnd(chatId: string, sessionId: string): void {
     if (this.activeSession === sessionId) this.activeSession = undefined;
-    void this.finishStreams(chatId);
+    this.choices = undefined;
+    const r = this.run?.sessionId === sessionId ? this.run : undefined;
+    if (r) this.run = undefined;
+    void this.finishStreams(chatId).then(() => r && this.finishRun(r, r.state ?? "done"));
     this.stopTyping();
   }
+
+  protected override onTaskLifecycle(ev: ChannelTaskLifecycleEvent): void {
+    const r = this.run;
+    if (!r || r.sessionId !== ev.sessionId) return;
+    if (ev.type === "cancelled") r.state = "stopped";
+    else if (ev.type === "failed") r.state = "failed";
+  }
+
+  // ---- Task cards ----------------------------------------------------------------------------------------
+  private inboundText = new Map<string, string>();   // message id -> its text, for the card's title
+  private cardText(r: Run, st: string) {
+    if (st === "running") return `⏳ Working on: ${r.title}`;
+    const mins = Math.max(1, Math.round((Date.now() - r.started) / 60000));
+    return `${({ done: "✓ Done", stopped: "■ Stopped", failed: "✕ Failed" } as Record<string, string>)[st] ?? "✓ Done"}: ${r.title} · ${mins} min`;
+  }
+  private cardTask(r: Run, st: string) {
+    return { id: r.id, title: r.title, status: st, started_at: new Date(r.started).toISOString(), ...(st === "running" && r.step ? { step: r.step } : {}) };
+  }
+  private async editCard(r: Run, st: string, strict = false) {
+    if (!r.card || !this.client) return;
+    try { await this.client.call("edit_message", { message_id: r.card, content: this.cardText(r, st), task: this.cardTask(r, st) }); }
+    catch (e) { if (strict) throw e; }
+  }
+  private beginRun(sessionId: string, messageId?: string) {
+    if (this.run || !this.client || !this.creds?.ownerChatId) return;
+    const c = this.client, chat = this.creds.ownerChatId;
+    const text = messageId ? this.inboundText.get(messageId) : undefined;
+    const r: Run = { id: `qwen-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, sessionId,
+      title: titleFrom(text ?? "") ?? "Your request", started: Date.now(), step: "", sent: "" };
+    this.run = r;
+    if (!this.tasksOn) return;
+    r.cardTimer = setTimeout(async () => {
+      if (this.run !== r || this.pendingFor(chat)) return;   // waiting on the owner's answer: no card
+      try { r.card = messageIdOf(await c.call("send_message", { chat_id: chat, content: this.cardText(r, "running"), task: this.cardTask(r, "running") })); r.sent = r.step; }
+      catch { return; }
+      if (r.card) this.e2e?.noteChat(r.card, chat);   // so its edits follow if encryption is switched on
+      if (this.run !== r) { await this.editCard(r, r.state ?? "done"); return; }
+      r.stepTimer = setInterval(() => { if (this.run === r && r.step !== r.sent) { r.sent = r.step; void this.editCard(r, "running"); } }, 5000);
+    }, 20000);
+  }
+  private async finishRun(r: Run, st: "done" | "stopped" | "failed") {
+    clearTimeout(r.cardTimer); clearInterval(r.stepTimer);
+    await this.editCard(r, st);
+  }
+  private pendingFor(_chat: string) { return this.pending.size > 0; }
 
   private stopTyping() {
     clearInterval(this.typingTimer); this.typingTimer = undefined;
@@ -154,10 +253,11 @@ export class BlueChatBoxChannel extends ChannelBase {
 
   override onToolCall(chatId: string, event: ToolCallEvent): void {
     if (this.cfg.showToolStatus === false || !this.typing || chatId !== this.creds?.ownerChatId || !this.typingTimer) return;
+    if (/bluechatbox/i.test(`${event.title ?? ""} ${JSON.stringify(event.rawInput ?? {}).slice(0, 200)}`)) return;   // its own tools: nothing to show
     // ACP's tool kind says what it does; the title (a command line, a path or the tool's name) is the fallback.
     const byKind = ({ execute: "bash", edit: "edit", read: "read", search: "grep", fetch: "fetch", delete: "edit", move: "edit" } as Record<string, string>)[event.kind];
     const st = event.kind === "search" && /web|internet|google/i.test(event.title ?? "") ? "Searching the web" : byKind ? toolStatus(byKind) : toolStatus(event.title);
-    if (st) void this.typing.activity(st);
+    if (st) { void this.typing.activity(st); if (this.run) this.run.step = st; }
   }
 
   // ---- Streaming replies ---------------------------------------------------------------------------------
@@ -167,8 +267,9 @@ export class BlueChatBoxChannel extends ChannelBase {
     if (this.cfg.streaming === false || this.isProactivePromptTurn(sessionId)) return;
     const key = segment?.segmentId ?? sessionId;
     let s = this.streams.get(key);
-    if (!s) { s = { chat: chatId, text: "", shown: "", at: 0, chain: Promise.resolve() }; this.streams.set(key, s); }
+    if (!s) { s = { chat: chatId, text: "", shown: "", at: 0, chain: Promise.resolve(), hold: !!this.choices?.length }; this.streams.set(key, s); }
     s.text += chunk;
+    if (s.hold) return;
     if (Date.now() - s.at >= STREAM_EDIT_MS) { s.at = Date.now(); const st = s; st.chain = st.chain.then(() => this.flush(st, false)).catch(() => {}); }
   }
 
@@ -176,15 +277,16 @@ export class BlueChatBoxChannel extends ChannelBase {
     const key = segment?.segmentId ?? sessionId;
     const s = this.streams.get(key);
     this.streams.delete(key);
-    if (s) {
+    if (s && !(s.hold && !s.mid)) {
       if (fullText) s.text = fullText;
       s.chain = s.chain.then(() => this.flush(s, true));
       await s.chain;
       return;
     }
-    const t = String(fullText ?? "").trim();
+    const t = String(fullText ?? s?.text ?? "").trim();
     if (!t || SILENT.test(t)) return;
-    await this.send(chatId, segment?.sourceLabel ? this.formatAttributedText(t, segment.sourceLabel) : t);
+    const buttons = this.choices; this.choices = undefined;
+    await this.send(chatId, segment?.sourceLabel ? this.formatAttributedText(t, segment.sourceLabel) : t, buttons);
   }
 
   private async finishStreams(chatId: string) {
@@ -240,9 +342,9 @@ export class BlueChatBoxChannel extends ChannelBase {
     try { await this.send(chat, `Qwen Code asks: ${ctx.title}`, labels); } catch { return { kind: "unsupported" }; }
     let offSettled = () => {};
     const entry: PendingChoice = {
-      labels,
+      labels, anyText: false,
       pick: async (label: string) => {
-        const d = ctx.decisions.find(x => x.label === label);
+        const d = ctx.decisions.find(x => x.label.trim().toLowerCase() === label.trim().toLowerCase());
         if (d) await ctx.respond(d.kind);
       },
       off: () => offSettled(),
@@ -252,14 +354,49 @@ export class BlueChatBoxChannel extends ChannelBase {
     return { kind: "presented" };
   }
 
+  // Qwen Code's own questions to the user ("Which approach?"): one at a time, with the options as buttons.
+  // A tap, or any typed answer, answers the question in front.
+  protected override async presentUserInputRequest(ctx: ChannelUserInputRequestContext): Promise<UserInputPresentationResult> {
+    const chat = this.creds?.ownerChatId;
+    if (!this.client || !chat || ctx.target.chatId !== chat || !ctx.questions?.length) return { kind: "unsupported" };
+    const answers: Record<string, string> = {};
+    let i = 0, cancelled = false;
+    const ask = async () => {
+      const q = ctx.questions[i];
+      const head = q.header && q.header !== q.question ? `**${q.header}**\n` : "";
+      const opts = q.options.map(o => `• ${o.label}${o.recommended ? " (recommended)" : ""}${o.description ? ` — ${o.description}` : ""}`).join("\n");
+      const tail = q.multiSelect ? "\n\nTap one, or type several separated by commas." : "";
+      await this.send(chat, `${head}${q.question}${opts ? `\n\n${opts}` : ""}${tail}`, q.options.map(o => o.label).slice(0, 6));
+      this.pending.set(ctx.requestId, entry);
+    };
+    let offSettled = () => {};
+    const entry: PendingChoice = {
+      labels: [], anyText: true,
+      pick: async (text: string) => {
+        const q = ctx.questions[i];
+        const t = text.trim();
+        const match = q.options.find(o => o.label.trim().toLowerCase() === t.toLowerCase());
+        answers[q.answerKey] = match ? match.label : t;
+        i++;
+        if (i < ctx.questions.length && !cancelled) { await ask(); return; }
+        offSettled();
+        await ctx.respond({ outcome: { outcome: "selected", optionId: ctx.submitOptionId }, answers } as any);
+      },
+      off: () => offSettled(),
+    };
+    try { await ask(); } catch { this.pending.delete(ctx.requestId); return { kind: "unsupported" }; }
+    offSettled = ctx.onSettled(() => { cancelled = true; this.pending.delete(ctx.requestId); });
+    return { kind: "presented" };
+  }
+
   /** A tap on one of the buttons above (or the same words typed): answers that request. */
   private async answerPending(text: string): Promise<boolean> {
     const t = text.trim().toLowerCase();
     for (const [id, p] of this.pending) {
-      const label = p.labels.find(l => l.trim().toLowerCase() === t);
-      if (!label) continue;
-      this.pending.delete(id); p.off();
-      await p.pick(label);
+      if (!p.anyText && !p.labels.some(l => l.trim().toLowerCase() === t)) continue;
+      this.pending.delete(id);
+      if (!p.anyText) p.off();
+      await p.pick(text);
       return true;
     }
     return false;
@@ -283,8 +420,10 @@ export class BlueChatBoxChannel extends ChannelBase {
       }
       return;
     }
+    this.lastInbound = id;
     const { text, items } = parseAttachments(String(m.content ?? m.text ?? ""));
     if (!items.length && text && this.pending.size && await this.answerPending(text)) return;
+    this.inboundText.set(id, text); if (this.inboundText.size > 50) this.inboundText.delete(this.inboundText.keys().next().value!);
     const attachments: NonNullable<Envelope["attachments"]> = [];
     const problems: string[] = [];
     for (const a of items) {
@@ -325,18 +464,22 @@ export class BlueChatBoxChannel extends ChannelBase {
     // In an encrypted chat, Stop counts only when the owner's device sent it encrypted ("owner.action").
     if (ev?.type === "owner.action") {
       const a = await this.e2e?.openAction(ev?.action_e2e);
-      if (a?.kind === "task.stop") await this.stop();
+      if (a?.kind === "task.stop" && typeof a.message_id === "string") await this.stop({ message_id: a.message_id });
       return;
     }
     if (ev?.type !== "task.stop") return;
     if (this.e2e && await this.e2e.pairOn()) return;
-    await this.stop();
+    await this.stop(ev);
   }
 
-  private async stop() {
-    const sid = this.activeSession;
-    if (!sid) return;
-    try { await this.requestActivePromptCancellation(sid, "cancel_command"); } catch {}
+  /** Stop on a task card: cancels the run that card belongs to. */
+  private async stop(ev: { task_id?: string; message_id?: string }) {
+    const r = this.run;
+    if (!r) return;
+    if (ev.task_id ? ev.task_id !== r.id && ev.message_id !== r.card : ev.message_id !== r.card) return;
+    r.state = "stopped";
+    void this.editCard(r, "stopped");
+    try { await this.requestActivePromptCancellation(r.sessionId, "cancel_command"); } catch {}
   }
 
   // ---- Encryption ------------------------------------------------------------------------------------------
@@ -364,6 +507,8 @@ export class BlueChatBoxChannel extends ChannelBase {
         const key = `${it.chat_id}|${it.since ?? ""}`;
         if (this.resynced.has(key)) continue;
         if (!(await e.prepareResync())) continue;   // not in the new encrypted chat yet: the owner's app adds us
+        const r = this.run;
+        if (r?.card && !r.state) await this.editCard(r, "running", true);
         await e.resyncDone(String(it.chat_id), it.since ? String(it.since) : undefined);
         this.resynced.add(key);
       }
@@ -374,7 +519,7 @@ export class BlueChatBoxChannel extends ChannelBase {
   private async pollLoop(signal: AbortSignal) {
     // The long poll gets a connection of its own, so replies and typing sent meanwhile can't hold it up.
     const cr = this.creds!, c = new BcbClient(cr);
-    try { await c.call("set_capabilities", { side_chats: false, scheduled: false, long_tasks: false, plugin: "qwen-bluechatbox", plugin_version: PLUGIN_VERSION, e2e_signed_off: true }, signal); } catch {}
+    try { await c.call("set_capabilities", { side_chats: false, scheduled: false, long_tasks: true, plugin: "qwen-bluechatbox", plugin_version: PLUGIN_VERSION, e2e_signed_off: true }, signal); } catch {}
     await this.startE2e(signal);
     const after: Record<string, number> = { ...(cr.cursors ?? {}) };
     if (!Object.keys(after).length) {

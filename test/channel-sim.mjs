@@ -121,6 +121,71 @@ ok(statuses[0] === "Running a command" && statuses[1] === "Reading a web page" &
 // /cancel and /stop are registered.
 ok(ch.commands.has("cancel") && ch.commands.has("stop"), "/cancel and /stop registered");
 
+// Buttons under the next reply (bluechatbox_choices): the reply is held back and sent whole with them.
+calls.length = 0;
+ok(/buttons will appear/.test(await ch.toolRequest("choices", { choices: ["Red", "Green", "Blue"] })), "choices accepted");
+ch.onResponseChunk("chat-1", "Which colour", "sess5", { segmentId: "s5" });
+ch.streams.get("s5").at = 0;
+ch.onResponseChunk("chat-1", " do you want?", "sess5", { segmentId: "s5" });
+await sleep(30);
+ok(calls.length === 0, "reply with buttons isn't streamed");
+await ch.onResponseComplete("chat-1", "Which colour do you want?", "sess5", { segmentId: "s5" });
+ok(calls.length === 1 && calls[0].args.buttons?.map(b => b.label).join() === "Red,Green,Blue", "reply sent with the buttons");
+ok(!ch.choices, "buttons used once");
+await ch.toolRequest("choices", ["x"]).then(() => ok(false, "one choice refused"), () => ok(true, "one choice refused"));
+
+// The agent's other tools go through the channel.
+calls.length = 0;
+ok(/Sent/.test(await ch.toolRequest("send", { text: "- done" })) && calls[0].args.content === "• done", "send tool");
+ch.lastInbound = "msg-9";
+await ch.toolRequest("react", { emoji: "👍" });
+ok(calls.at(-1).tool === "react_to_message" && calls.at(-1).args.message_id === "msg-9", "react tool");
+fs.writeFileSync(path.join(tmp, "note.txt"), "hello");
+await ch.toolRequest("send_file", { path: "note.txt", cwd: tmp, caption: "here" });
+ok(calls.at(-1).tool === "send_file" && calls.at(-1).args.filename === "note.txt" && calls.at(-1).args.caption === "here", "send_file tool");
+
+// Qwen Code's questions: buttons, one question at a time, typed answers count.
+calls.length = 0;
+let resp;
+const q = await ch.presentUserInputRequest({
+  requestId: "q1", sessionId: "sess", runId: "r1", owner: {}, target: { chatId: "chat-1" }, submitOptionId: "submit",
+  questions: [
+    { answerKey: "drink", header: "Drink", question: "Tea or coffee?", options: [{ label: "Tea", description: "" }, { label: "Coffee", description: "", recommended: true }], multiSelect: false },
+    { answerKey: "size", header: "Size", question: "Which size?", options: [{ label: "Small", description: "" }, { label: "Large", description: "" }], multiSelect: false },
+  ],
+  onSettled: () => noop, respond: async r => { resp = r; return true; },
+});
+ok(q.kind === "presented" && calls[0].args.buttons?.map(b => b.label).join() === "Tea,Coffee" && /Coffee \(recommended\)/.test(calls[0].args.content), "first question with buttons");
+const n0 = inbound.length;
+await ch.onMessage({ id: "q-a", chat_id: "chat-1", user_id: "owner-1", content: "coffee" }, sig);
+ok(calls.at(-1).args.buttons?.map(b => b.label).join() === "Small,Large" && !resp, "second question follows");
+await ch.onMessage({ id: "q-b", chat_id: "chat-1", user_id: "owner-1", content: "medium, please" }, sig);
+ok(resp?.outcome?.optionId === "submit" && resp.answers.drink === "Coffee" && resp.answers.size === "medium, please" && inbound.length === n0, "answers returned, not passed on");
+
+// Task cards: after 20 s a card with the step; Stop on it cancels that run; the card ends as Stopped.
+calls.length = 0;
+ch.tasksOn = true;
+let cancelled;
+ch.requestActivePromptCancellation = async (sid) => { cancelled = sid; return true; };
+ch.inboundText.set("m-long", "please refactor the parser");
+ch.onPromptStart("chat-1", "sess-L", "m-long");
+const run = ch.run;
+ok(run && run.title === "Refactor the parser", "run titled from the message");
+clearTimeout(run.cardTimer);
+ch.run = run;
+await (async () => { const r = run; r.card = "card-1"; })();
+ch.onToolCall("chat-1", { kind: "execute", title: "npm test" });
+ok(run.step === "Running a command", "step follows tool calls");
+await ch.onChatEvent({ type: "task.stop", task_id: "someone-else" });
+ok(!cancelled, "Stop for another task ignored");
+await ch.onChatEvent({ type: "task.stop", task_id: run.id, message_id: "card-1" });
+ok(cancelled === "sess-L" && run.state === "stopped", "Stop cancels the run");
+ch.onPromptEnd("chat-1", "sess-L");
+await sleep(30);
+const lastEdit = calls.filter(c => c.tool === "edit_message").at(-1);
+ok(lastEdit?.args.task?.status === "stopped" && /Stopped/.test(lastEdit.args.content) && !ch.run, "card ends as Stopped");
+clearInterval(ch.typingTimer);
+
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`${pass}/${pass + fail} passed`);
 process.exit(fail ? 1 : 0);

@@ -1,11 +1,19 @@
 {
   "name": "bluechatbox",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Chat with Qwen Code from the BlueChatBox app on iPhone, Android, Mac and web",
   "channels": {
     "bluechatbox": {
       "entry": "dist/index.js",
       "displayName": "BlueChatBox"
+    }
+  },
+  "mcpServers": {
+    "bluechatbox": {
+      "command": "node",
+      "args": [
+        "${extensionPath}/dist/mcp.js"
+      ]
     }
   }
 }

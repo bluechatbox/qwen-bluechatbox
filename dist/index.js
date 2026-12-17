@@ -140,8 +140,8 @@ function sanitizeDisplayText(text2, maxLen) {
   const cleaned = text2.replace(PROMPT_UNSAFE_INVISIBLES, " ").replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, " ");
   return maxLen === void 0 ? cleaned : truncateCodePoints(cleaned, maxLen);
 }
-function sanitizePromptPath(path6) {
-  const cleaned = path6.replace(PATH_UNSAFE_INVISIBLES, " ").replace(/[\u0000-\u001f\u007f]/g, " ");
+function sanitizePromptPath(path7) {
+  const cleaned = path7.replace(PATH_UNSAFE_INVISIBLES, " ").replace(/[\u0000-\u001f\u007f]/g, " ");
   return truncateCodePoints(cleaned, 1024);
 }
 function sanitizeLogText(text2, maxLen) {
@@ -262,10 +262,10 @@ function channelEventFilePrefix(channelName) {
 function channelEventFilePath(channelName, cwd) {
   return join2(channelEventScopeDir(cwd), `${channelEventFilePrefix(channelName)}${EVENT_FILE_SUFFIX}`);
 }
-function rotateIfNeeded(path6) {
+function rotateIfNeeded(path7) {
   let size;
   try {
-    size = statSync(path6).size;
+    size = statSync(path7).size;
   } catch (err) {
     if (err.code === "ENOENT")
       return;
@@ -273,14 +273,14 @@ function rotateIfNeeded(path6) {
   }
   if (size < CHANNEL_EVENT_MAX_FILE_BYTES)
     return;
-  const rotated = `${path6}.1`;
+  const rotated = `${path7}.1`;
   try {
     unlinkSync(rotated);
   } catch (err) {
     if (err.code !== "ENOENT")
       throw err;
   }
-  renameSync(path6, rotated);
+  renameSync(path7, rotated);
 }
 function appendChannelEvent(channelName, cwd, input2) {
   try {
@@ -291,14 +291,14 @@ function appendChannelEvent(channelName, cwd, input2) {
     });
     if (!record2)
       return;
-    const path6 = channelEventFilePath(channelName, cwd);
-    mkdirSync(dirname(path6), { recursive: true, mode: 448 });
+    const path7 = channelEventFilePath(channelName, cwd);
+    mkdirSync(dirname(path7), { recursive: true, mode: 448 });
     try {
-      chmodSync(dirname(path6), 448);
+      chmodSync(dirname(path7), 448);
     } catch {
     }
-    rotateIfNeeded(path6);
-    appendFileSync(path6, `${JSON.stringify(record2)}
+    rotateIfNeeded(path7);
+    appendFileSync(path7, `${JSON.stringify(record2)}
 `, {
       encoding: "utf-8",
       mode: 384
@@ -780,9 +780,9 @@ function isRecord2(value) {
 function isErrnoCode(err, code) {
   return err instanceof Error && "code" in err && err.code === code;
 }
-function chmodPrivate(path6, mode) {
+function chmodPrivate(path7, mode) {
   try {
-    chmodSync2(path6, mode);
+    chmodSync2(path7, mode);
   } catch {
   }
 }
@@ -9356,10 +9356,10 @@ function mergeDefs(...defs) {
 function cloneDef(schema) {
   return mergeDefs(schema._zod.def);
 }
-function getElementAtPath(obj, path6) {
-  if (!path6)
+function getElementAtPath(obj, path7) {
+  if (!path7)
     return obj;
-  return path6.reduce((acc, key) => acc?.[key], obj);
+  return path7.reduce((acc, key) => acc?.[key], obj);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -9699,11 +9699,11 @@ function explicitlyAborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path6, issues) {
+function prefixIssues(path7, issues) {
   return issues.map((iss) => {
     var _a3;
     (_a3 = iss).path ?? (_a3.path = []);
-    iss.path.unshift(path6);
+    iss.path.unshift(path7);
     return iss;
   });
 }
@@ -10165,16 +10165,16 @@ function flattenError(error62, mapper = (issue2) => issue2.message) {
 }
 function formatError(error62, mapper = (issue2) => issue2.message) {
   const fieldErrors = { _errors: [] };
-  const processError = (error63, path6 = []) => {
+  const processError = (error63, path7 = []) => {
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path6, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path7, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path6, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path7, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path6, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path7, ...issue2.path]);
       } else {
-        const fullpath = [...path6, ...issue2.path];
+        const fullpath = [...path7, ...issue2.path];
         if (fullpath.length === 0) {
           fieldErrors._errors.push(mapper(issue2));
         } else {
@@ -10213,17 +10213,17 @@ function formatError(error62, mapper = (issue2) => issue2.message) {
 }
 function treeifyError(error62, mapper = (issue2) => issue2.message) {
   const result = { errors: [] };
-  const processError = (error63, path6 = []) => {
+  const processError = (error63, path7 = []) => {
     var _a3;
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path6, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path7, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path6, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path7, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path6, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path7, ...issue2.path]);
       } else {
-        const fullpath = [...path6, ...issue2.path];
+        const fullpath = [...path7, ...issue2.path];
         if (fullpath.length === 0) {
           result.errors.push(mapper(issue2));
           continue;
@@ -10262,8 +10262,8 @@ function treeifyError(error62, mapper = (issue2) => issue2.message) {
 }
 function toDotPath(_path) {
   const segs = [];
-  const path6 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
-  for (const seg of path6) {
+  const path7 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
+  for (const seg of path7) {
     if (typeof seg === "number")
       segs.push(`[${seg}]`);
     else if (typeof seg === "symbol")
@@ -27401,13 +27401,13 @@ function resolveRef(ref, ctx) {
   if (!ref.startsWith("#")) {
     throw new Error("External $ref is not supported, only local refs (#/...) are allowed");
   }
-  const path6 = ref.slice(1).split("/").filter(Boolean);
-  if (path6.length === 0) {
+  const path7 = ref.slice(1).split("/").filter(Boolean);
+  if (path7.length === 0) {
     return ctx.rootSchema;
   }
   const defsKey = ctx.version === "draft-2020-12" ? "$defs" : "definitions";
-  if (path6[0] === defsKey) {
-    const key = path6[1] === void 0 ? void 0 : decodeJSONPointerSegment(path6[1]);
+  if (path7[0] === defsKey) {
+    const key = path7[1] === void 0 ? void 0 : decodeJSONPointerSegment(path7[1]);
     if (!key || !ctx.defs[key]) {
       throw new Error(`Reference not found: ${ref}`);
     }
@@ -29093,7 +29093,7 @@ import fs3 from "node:fs";
 import os2 from "node:os";
 import path3 from "node:path";
 var DEFAULT_BASE = "https://bluechatbox.com";
-var PLUGIN_VERSION = "0.1.0";
+var PLUGIN_VERSION = "0.2.0";
 var hooks = {};
 var dirOverride;
 function setStateDir(dir) {
@@ -30354,9 +30354,73 @@ ${token}` : token;
   }
 };
 
-// src/media.ts
+// src/local-ipc.ts
 import fs5 from "node:fs";
+import net3 from "node:net";
+import os3 from "node:os";
 import path5 from "node:path";
+var pointerPath = () => path5.join(process.env.QWEN_HOME || path5.join(os3.homedir(), ".qwen"), "bluechatbox-state-dir");
+function writeStatePointer(dir) {
+  const def = path5.join(process.env.QWEN_HOME || path5.join(os3.homedir(), ".qwen"), "bluechatbox");
+  try {
+    if (path5.resolve(dir) === path5.resolve(def)) fs5.rmSync(pointerPath(), { force: true });
+    else fs5.writeFileSync(pointerPath(), dir, { mode: 384 });
+  } catch {
+  }
+}
+var socketPath = () => process.platform === "win32" ? `\\\\.\\pipe\\bluechatbox-${Buffer.from(stateDir()).toString("hex").slice(-24)}` : path5.join(stateDir(), "agent.sock");
+function serve(handler) {
+  const p = socketPath();
+  try {
+    fs5.mkdirSync(stateDir(), { recursive: true, mode: 448 });
+    if (process.platform !== "win32") fs5.rmSync(p, { force: true });
+  } catch {
+  }
+  const server = net3.createServer((sock) => {
+    let buf = "";
+    sock.setEncoding("utf8");
+    sock.on("data", async (chunk) => {
+      buf += chunk;
+      if (buf.length > 1e6) {
+        sock.destroy();
+        return;
+      }
+      let i;
+      while ((i = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, i);
+        buf = buf.slice(i + 1);
+        let req2;
+        try {
+          req2 = JSON.parse(line);
+        } catch {
+          continue;
+        }
+        try {
+          sock.write(JSON.stringify({ id: req2.id, ok: true, result: await handler(req2.op, req2.args ?? {}) }) + "\n");
+        } catch (e) {
+          sock.write(JSON.stringify({ id: req2.id, ok: false, error: String(e?.message ?? e) }) + "\n");
+        }
+      }
+    });
+    sock.on("error", () => {
+    });
+  });
+  server.on("error", () => {
+  });
+  server.listen(p, () => {
+    if (process.platform !== "win32") {
+      try {
+        fs5.chmodSync(p, 384);
+      } catch {
+      }
+    }
+  });
+  return server;
+}
+
+// src/media.ts
+import fs6 from "node:fs";
+import path6 from "node:path";
 var MAX_IN_BYTES = 20 * 1024 * 1024;
 var MAX_OUT_BYTES = 10 * 1024 * 1024;
 var IMG = /!\[[^\]]*\]\((https?:\/\/[^)\s]+)\)/g;
@@ -30402,9 +30466,9 @@ MIME_BY_EXT[".ts"] = "text/plain";
 MIME_BY_EXT[".js"] = "text/plain";
 MIME_BY_EXT[".py"] = "text/plain";
 function safeName(name, mime) {
-  let n = path5.basename(name || "").replace(/[^\w.\- ]+/g, "_").replace(/^\.+/, "").trim().slice(0, 80);
+  let n = path6.basename(name || "").replace(/[^\w.\- ]+/g, "_").replace(/^\.+/, "").trim().slice(0, 80);
   if (!n) n = "file";
-  if (!path5.extname(n) && mime && EXT[mime]) n += EXT[mime];
+  if (!path6.extname(n) && mime && EXT[mime]) n += EXT[mime];
   return n;
 }
 function isAllowedAttachmentUrl(raw) {
@@ -30459,12 +30523,27 @@ async function downloadAttachment(a, signal) {
 }
 function save(data, mime, rawName) {
   const fileName = safeName(rawName, mime);
-  const dir = path5.join(stateDir(), "inbox");
-  fs5.mkdirSync(dir, { recursive: true, mode: 448 });
+  const dir = path6.join(stateDir(), "inbox");
+  fs6.mkdirSync(dir, { recursive: true, mode: 448 });
   const stamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[-:]/g, "").replace(/\..*/, "");
-  const file2 = path5.join(dir, `${stamp}-${fileName}`);
-  fs5.writeFileSync(file2, data, { mode: 384 });
+  const file2 = path6.join(dir, `${stamp}-${fileName}`);
+  fs6.writeFileSync(file2, data, { mode: 384 });
   return { path: file2, mime, name: fileName, bytes: data.length, data };
+}
+function readLocalFile(p, cwd) {
+  const real = fs6.realpathSync(path6.resolve(cwd, p.replace(/^@/, "")));
+  const own2 = (() => {
+    try {
+      return fs6.realpathSync(stateDir());
+    } catch {
+      return stateDir();
+    }
+  })();
+  if ((real === own2 || real.startsWith(own2 + path6.sep)) && !real.startsWith(path6.join(own2, "inbox") + path6.sep)) throw new Error("That file can't be sent.");
+  const st = fs6.statSync(real);
+  if (!st.isFile()) throw new Error(`${p} is not a file`);
+  if (st.size > MAX_OUT_BYTES) throw new Error(`File is ${(st.size / 1048576).toFixed(1)} MB; BlueChatBox accepts up to 10 MB per file`);
+  return { data: fs6.readFileSync(real).toString("base64"), filename: path6.basename(real), mime: MIME_BY_EXT[path6.extname(real).toLowerCase()] };
 }
 
 // src/setup.ts
@@ -30555,6 +30634,19 @@ function toolStatus(name) {
   if (/task|delegate|spawn|subagent|agent/.test(n)) return "Handing off a task";
   return "Working on it";
 }
+function titleFrom(text2) {
+  let t = String(text2 ?? "").replace(/\[[^\]]*\]\([^)]*\)/g, " ").replace(/[*_~`#>]/g, "").replace(/\s+/g, " ").trim();
+  t = t.replace(/^(hey|hi|hello|ok|okay|so|please|can you|could you|would you|i want to|i need to|help me)\b[\s,!:]*/i, "");
+  t = t.replace(/^(hey|hi|hello|please|can you|could you|help me)\b[\s,!:]*/i, "").replace(/[?.!]+$/, "");
+  if (!t) return void 0;
+  if (t.length > 40) {
+    t = t.slice(0, 40);
+    const sp = t.lastIndexOf(" ");
+    if (sp > 20) t = t.slice(0, sp);
+    t = t.replace(/[,;:\s]+$/, "") + "\u2026";
+  }
+  return t.charAt(0).toUpperCase() + t.slice(1);
+}
 function excerpt(s, n) {
   s = s.replace(/\s+/g, " ").trim();
   return s.length <= n ? s : s.slice(0, n - 1).trimEnd() + "\u2026";
@@ -30625,6 +30717,14 @@ var BlueChatBoxChannel = class extends ChannelBase {
   streams = /* @__PURE__ */ new Map();
   pending = /* @__PURE__ */ new Map();
   // tap buttons waiting for an answer (permission requests)
+  choices;
+  // buttons for the agent's next reply (bluechatbox_choices)
+  lastInbound;
+  // the owner's latest message, for reactions
+  tasksOn = false;
+  // the owner's apps show task cards
+  run;
+  ipc;
   constructor(name, config2, bridge, options) {
     super(name, config2, bridge, options);
     this.cfg = config2;
@@ -30641,16 +30741,26 @@ var BlueChatBoxChannel = class extends ChannelBase {
     this.creds = cr;
     this.client = new BcbClient(cr);
     const who = await this.client.call("whoami");
+    this.tasksOn = !!who?.features?.long_tasks;
     if (who?.owner?.user_id && cr.ownerUserId && who.owner.user_id !== cr.ownerUserId) throw new Error("BlueChatBox says this agent has a different owner now. Run the setup again.");
     log(`connected as "${who?.name ?? cr.agentName}" (owner ${cr.ownerName ?? cr.ownerUserId})`);
     this.typing = new Typing(this.client, cr.ownerChatId);
+    writeStatePointer(stateDir());
+    this.ipc = serve((op, args) => this.toolRequest(op, args));
     this.loop = new AbortController();
     void this.pollLoop(this.loop.signal);
   }
   async disconnect() {
     this.loop?.abort();
     this.loop = void 0;
+    this.ipc?.close();
+    this.ipc = void 0;
     this.stopTyping();
+    if (this.run) {
+      const r = this.run;
+      this.run = void 0;
+      await this.finishRun(r, "stopped");
+    }
     for (const p of this.pending.values()) p.off();
     this.pending.clear();
     const e = this.e2e;
@@ -30679,10 +30789,40 @@ var BlueChatBoxChannel = class extends ChannelBase {
     if (!t || SILENT.test(t)) return;
     await this.send(chatId, t);
   }
+  // ---- The agent's tools (bluechatbox_send, _send_file, _choices, _react) ------------------------------
+  async toolRequest(op, args) {
+    const c = this.client, chat = this.creds?.ownerChatId;
+    if (!c || !chat) throw new Error("BlueChatBox isn't connected.");
+    if (op === "ping") return "ok";
+    if (op === "send") {
+      const text2 = String(args.text ?? "").trim();
+      if (!text2) throw new Error("Nothing to send.");
+      await this.send(chat, text2);
+      return "Sent to your owner in BlueChatBox.";
+    }
+    if (op === "send_file") {
+      const f = readLocalFile(String(args.path ?? ""), typeof args.cwd === "string" ? args.cwd : this.config.cwd || process.cwd());
+      await c.call("send_file", { chat_id: chat, data_base64: f.data, filename: f.filename, ...f.mime ? { mime_type: f.mime } : {}, ...args.caption ? { caption: String(args.caption) } : {} });
+      return `Sent ${f.filename} to your owner in BlueChatBox.`;
+    }
+    if (op === "choices") {
+      const list = (Array.isArray(args.choices) ? args.choices : []).map((x) => String(x).trim()).filter(Boolean).slice(0, 6);
+      if (list.length < 2) throw new Error("Give 2 to 6 answers.");
+      this.choices = list;
+      return "The buttons will appear under your reply. Now write the question in your reply.";
+    }
+    if (op === "react") {
+      if (!this.lastInbound) throw new Error("There's no BlueChatBox message to react to yet.");
+      await c.call("react_to_message", { message_id: this.lastInbound, emoji: String(args.emoji ?? "\u{1F44D}") });
+      return `Reacted with ${args.emoji}.`;
+    }
+    throw new Error(`Unknown request ${op}`);
+  }
   // ---- Typing and activity -----------------------------------------------------------------------------
-  onPromptStart(chatId, sessionId) {
+  onPromptStart(chatId, sessionId, messageId) {
     this.activeSession = sessionId;
     if (!this.typing || chatId !== this.creds?.ownerChatId) return;
+    this.beginRun(sessionId, messageId);
     const t = this.typing;
     this.typingSince = Date.now();
     t.status = void 0;
@@ -30694,8 +30834,79 @@ var BlueChatBoxChannel = class extends ChannelBase {
   }
   onPromptEnd(chatId, sessionId) {
     if (this.activeSession === sessionId) this.activeSession = void 0;
-    void this.finishStreams(chatId);
+    this.choices = void 0;
+    const r = this.run?.sessionId === sessionId ? this.run : void 0;
+    if (r) this.run = void 0;
+    void this.finishStreams(chatId).then(() => r && this.finishRun(r, r.state ?? "done"));
     this.stopTyping();
+  }
+  onTaskLifecycle(ev) {
+    const r = this.run;
+    if (!r || r.sessionId !== ev.sessionId) return;
+    if (ev.type === "cancelled") r.state = "stopped";
+    else if (ev.type === "failed") r.state = "failed";
+  }
+  // ---- Task cards ----------------------------------------------------------------------------------------
+  inboundText = /* @__PURE__ */ new Map();
+  // message id -> its text, for the card's title
+  cardText(r, st) {
+    if (st === "running") return `\u23F3 Working on: ${r.title}`;
+    const mins = Math.max(1, Math.round((Date.now() - r.started) / 6e4));
+    return `${{ done: "\u2713 Done", stopped: "\u25A0 Stopped", failed: "\u2715 Failed" }[st] ?? "\u2713 Done"}: ${r.title} \xB7 ${mins} min`;
+  }
+  cardTask(r, st) {
+    return { id: r.id, title: r.title, status: st, started_at: new Date(r.started).toISOString(), ...st === "running" && r.step ? { step: r.step } : {} };
+  }
+  async editCard(r, st, strict = false) {
+    if (!r.card || !this.client) return;
+    try {
+      await this.client.call("edit_message", { message_id: r.card, content: this.cardText(r, st), task: this.cardTask(r, st) });
+    } catch (e) {
+      if (strict) throw e;
+    }
+  }
+  beginRun(sessionId, messageId) {
+    if (this.run || !this.client || !this.creds?.ownerChatId) return;
+    const c = this.client, chat = this.creds.ownerChatId;
+    const text2 = messageId ? this.inboundText.get(messageId) : void 0;
+    const r = {
+      id: `qwen-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+      sessionId,
+      title: titleFrom(text2 ?? "") ?? "Your request",
+      started: Date.now(),
+      step: "",
+      sent: ""
+    };
+    this.run = r;
+    if (!this.tasksOn) return;
+    r.cardTimer = setTimeout(async () => {
+      if (this.run !== r || this.pendingFor(chat)) return;
+      try {
+        r.card = messageIdOf(await c.call("send_message", { chat_id: chat, content: this.cardText(r, "running"), task: this.cardTask(r, "running") }));
+        r.sent = r.step;
+      } catch {
+        return;
+      }
+      if (r.card) this.e2e?.noteChat(r.card, chat);
+      if (this.run !== r) {
+        await this.editCard(r, r.state ?? "done");
+        return;
+      }
+      r.stepTimer = setInterval(() => {
+        if (this.run === r && r.step !== r.sent) {
+          r.sent = r.step;
+          void this.editCard(r, "running");
+        }
+      }, 5e3);
+    }, 2e4);
+  }
+  async finishRun(r, st) {
+    clearTimeout(r.cardTimer);
+    clearInterval(r.stepTimer);
+    await this.editCard(r, st);
+  }
+  pendingFor(_chat) {
+    return this.pending.size > 0;
   }
   stopTyping() {
     clearInterval(this.typingTimer);
@@ -30704,9 +30915,13 @@ var BlueChatBoxChannel = class extends ChannelBase {
   }
   onToolCall(chatId, event) {
     if (this.cfg.showToolStatus === false || !this.typing || chatId !== this.creds?.ownerChatId || !this.typingTimer) return;
+    if (/bluechatbox/i.test(`${event.title ?? ""} ${JSON.stringify(event.rawInput ?? {}).slice(0, 200)}`)) return;
     const byKind = { execute: "bash", edit: "edit", read: "read", search: "grep", fetch: "fetch", delete: "edit", move: "edit" }[event.kind];
     const st = event.kind === "search" && /web|internet|google/i.test(event.title ?? "") ? "Searching the web" : byKind ? toolStatus(byKind) : toolStatus(event.title);
-    if (st) void this.typing.activity(st);
+    if (st) {
+      void this.typing.activity(st);
+      if (this.run) this.run.step = st;
+    }
   }
   // ---- Streaming replies ---------------------------------------------------------------------------------
   // One message, edited as the reply grows (the app shows no "edited" label for streaming edits). A reply
@@ -30716,10 +30931,11 @@ var BlueChatBoxChannel = class extends ChannelBase {
     const key = segment?.segmentId ?? sessionId;
     let s = this.streams.get(key);
     if (!s) {
-      s = { chat: chatId, text: "", shown: "", at: 0, chain: Promise.resolve() };
+      s = { chat: chatId, text: "", shown: "", at: 0, chain: Promise.resolve(), hold: !!this.choices?.length };
       this.streams.set(key, s);
     }
     s.text += chunk;
+    if (s.hold) return;
     if (Date.now() - s.at >= STREAM_EDIT_MS) {
       s.at = Date.now();
       const st = s;
@@ -30731,15 +30947,17 @@ var BlueChatBoxChannel = class extends ChannelBase {
     const key = segment?.segmentId ?? sessionId;
     const s = this.streams.get(key);
     this.streams.delete(key);
-    if (s) {
+    if (s && !(s.hold && !s.mid)) {
       if (fullText) s.text = fullText;
       s.chain = s.chain.then(() => this.flush(s, true));
       await s.chain;
       return;
     }
-    const t = String(fullText ?? "").trim();
+    const t = String(fullText ?? s?.text ?? "").trim();
     if (!t || SILENT.test(t)) return;
-    await this.send(chatId, segment?.sourceLabel ? this.formatAttributedText(t, segment.sourceLabel) : t);
+    const buttons = this.choices;
+    this.choices = void 0;
+    await this.send(chatId, segment?.sourceLabel ? this.formatAttributedText(t, segment.sourceLabel) : t, buttons);
   }
   async finishStreams(chatId) {
     for (const [key, s] of [...this.streams]) {
@@ -30815,8 +31033,9 @@ var BlueChatBoxChannel = class extends ChannelBase {
     };
     const entry = {
       labels,
+      anyText: false,
       pick: async (label) => {
-        const d = ctx.decisions.find((x) => x.label === label);
+        const d = ctx.decisions.find((x) => x.label.trim().toLowerCase() === label.trim().toLowerCase());
         if (d) await ctx.respond(d.kind);
       },
       off: () => offSettled()
@@ -30827,15 +31046,64 @@ var BlueChatBoxChannel = class extends ChannelBase {
     });
     return { kind: "presented" };
   }
+  // Qwen Code's own questions to the user ("Which approach?"): one at a time, with the options as buttons.
+  // A tap, or any typed answer, answers the question in front.
+  async presentUserInputRequest(ctx) {
+    const chat = this.creds?.ownerChatId;
+    if (!this.client || !chat || ctx.target.chatId !== chat || !ctx.questions?.length) return { kind: "unsupported" };
+    const answers = {};
+    let i = 0, cancelled = false;
+    const ask = async () => {
+      const q = ctx.questions[i];
+      const head = q.header && q.header !== q.question ? `**${q.header}**
+` : "";
+      const opts = q.options.map((o) => `\u2022 ${o.label}${o.recommended ? " (recommended)" : ""}${o.description ? ` \u2014 ${o.description}` : ""}`).join("\n");
+      const tail = q.multiSelect ? "\n\nTap one, or type several separated by commas." : "";
+      await this.send(chat, `${head}${q.question}${opts ? `
+
+${opts}` : ""}${tail}`, q.options.map((o) => o.label).slice(0, 6));
+      this.pending.set(ctx.requestId, entry);
+    };
+    let offSettled = () => {
+    };
+    const entry = {
+      labels: [],
+      anyText: true,
+      pick: async (text2) => {
+        const q = ctx.questions[i];
+        const t = text2.trim();
+        const match = q.options.find((o) => o.label.trim().toLowerCase() === t.toLowerCase());
+        answers[q.answerKey] = match ? match.label : t;
+        i++;
+        if (i < ctx.questions.length && !cancelled) {
+          await ask();
+          return;
+        }
+        offSettled();
+        await ctx.respond({ outcome: { outcome: "selected", optionId: ctx.submitOptionId }, answers });
+      },
+      off: () => offSettled()
+    };
+    try {
+      await ask();
+    } catch {
+      this.pending.delete(ctx.requestId);
+      return { kind: "unsupported" };
+    }
+    offSettled = ctx.onSettled(() => {
+      cancelled = true;
+      this.pending.delete(ctx.requestId);
+    });
+    return { kind: "presented" };
+  }
   /** A tap on one of the buttons above (or the same words typed): answers that request. */
   async answerPending(text2) {
     const t = text2.trim().toLowerCase();
     for (const [id, p] of this.pending) {
-      const label = p.labels.find((l) => l.trim().toLowerCase() === t);
-      if (!label) continue;
+      if (!p.anyText && !p.labels.some((l) => l.trim().toLowerCase() === t)) continue;
       this.pending.delete(id);
-      p.off();
-      await p.pick(label);
+      if (!p.anyText) p.off();
+      await p.pick(text2);
       return true;
     }
     return false;
@@ -30862,8 +31130,11 @@ var BlueChatBoxChannel = class extends ChannelBase {
       }
       return;
     }
+    this.lastInbound = id;
     const { text: text2, items } = parseAttachments(String(m.content ?? m.text ?? ""));
     if (!items.length && text2 && this.pending.size && await this.answerPending(text2)) return;
+    this.inboundText.set(id, text2);
+    if (this.inboundText.size > 50) this.inboundText.delete(this.inboundText.keys().next().value);
     const attachments = [];
     const problems = [];
     for (const a of items) {
@@ -30928,18 +31199,22 @@ var BlueChatBoxChannel = class extends ChannelBase {
     }
     if (ev?.type === "owner.action") {
       const a = await this.e2e?.openAction(ev?.action_e2e);
-      if (a?.kind === "task.stop") await this.stop();
+      if (a?.kind === "task.stop" && typeof a.message_id === "string") await this.stop({ message_id: a.message_id });
       return;
     }
     if (ev?.type !== "task.stop") return;
     if (this.e2e && await this.e2e.pairOn()) return;
-    await this.stop();
+    await this.stop(ev);
   }
-  async stop() {
-    const sid = this.activeSession;
-    if (!sid) return;
+  /** Stop on a task card: cancels the run that card belongs to. */
+  async stop(ev) {
+    const r = this.run;
+    if (!r) return;
+    if (ev.task_id ? ev.task_id !== r.id && ev.message_id !== r.card : ev.message_id !== r.card) return;
+    r.state = "stopped";
+    void this.editCard(r, "stopped");
     try {
-      await this.requestActivePromptCancellation(sid, "cancel_command");
+      await this.requestActivePromptCancellation(r.sessionId, "cancel_command");
     } catch {
     }
   }
@@ -30973,6 +31248,8 @@ var BlueChatBoxChannel = class extends ChannelBase {
         const key = `${it.chat_id}|${it.since ?? ""}`;
         if (this.resynced.has(key)) continue;
         if (!await e.prepareResync()) continue;
+        const r = this.run;
+        if (r?.card && !r.state) await this.editCard(r, "running", true);
         await e.resyncDone(String(it.chat_id), it.since ? String(it.since) : void 0);
         this.resynced.add(key);
       }
@@ -30985,7 +31262,7 @@ var BlueChatBoxChannel = class extends ChannelBase {
   async pollLoop(signal) {
     const cr = this.creds, c = new BcbClient(cr);
     try {
-      await c.call("set_capabilities", { side_chats: false, scheduled: false, long_tasks: false, plugin: "qwen-bluechatbox", plugin_version: PLUGIN_VERSION, e2e_signed_off: true }, signal);
+      await c.call("set_capabilities", { side_chats: false, scheduled: false, long_tasks: true, plugin: "qwen-bluechatbox", plugin_version: PLUGIN_VERSION, e2e_signed_off: true }, signal);
     } catch {
     }
     await this.startE2e(signal);

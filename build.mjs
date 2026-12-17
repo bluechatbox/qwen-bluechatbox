@@ -5,3 +5,4 @@ const common = { bundle: true, platform: "node", format: "esm", target: "node20"
   banner: { js: "import { createRequire as __bcbCreateRequire } from 'node:module'; const require = __bcbCreateRequire(import.meta.url);" } };
 await build({ ...common, entryPoints: ["src/index.ts"], outfile: "dist/index.js" });
 await build({ ...common, entryPoints: ["src/cli.ts"], outfile: "dist/cli.js" });
+await build({ ...common, entryPoints: ["src/mcp.ts"], outfile: "dist/mcp.js" });

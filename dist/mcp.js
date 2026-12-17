@@ -1,0 +1,345 @@
+import { createRequire as __bcbCreateRequire } from 'node:module'; const require = __bcbCreateRequire(import.meta.url);
+
+// src/client.ts
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+var PLUGIN_VERSION = "0.2.0";
+var hooks = {};
+var dirOverride;
+function setStateDir(dir) {
+  dirOverride = dir ? path.resolve(dir.replace(/^~(?=$|\/)/, os.homedir())) : void 0;
+}
+function stateDir() {
+  if (dirOverride) return dirOverride;
+  const home = process.env.QWEN_HOME || path.join(os.homedir(), ".qwen");
+  return path.join(home, "bluechatbox");
+}
+var credPath = () => path.join(stateDir(), "credentials.json");
+function loadCreds() {
+  try {
+    return JSON.parse(fs.readFileSync(credPath(), "utf8"));
+  } catch {
+    return null;
+  }
+}
+function saveCreds(c) {
+  const p = credPath();
+  fs.mkdirSync(path.dirname(p), { recursive: true, mode: 448 });
+  fs.writeFileSync(p, JSON.stringify(c, null, 2), { mode: 384 });
+}
+async function j(res) {
+  const text = await res.text();
+  let body;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    body = { raw: text };
+  }
+  if (!res.ok) throw new Error(`BlueChatBox ${res.status}: ${text.slice(0, 300)}`);
+  return body;
+}
+var BcbClient = class {
+  constructor(creds) {
+    this.creds = creds;
+  }
+  sid;
+  rpcId = 1;
+  async token() {
+    const c = this.creds;
+    if (c.accessToken && (c.accessExpiresAt ?? 0) > Date.now()) return c.accessToken;
+    const b = await j(await fetch(`${c.baseUrl}/agent/token`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ refresh_token: c.refreshToken })
+    }));
+    const t = b.credentials ?? b;
+    c.accessToken = t.access_token;
+    c.refreshToken = t.refresh_token ?? c.refreshToken;
+    c.accessExpiresAt = Date.now() + ((t.expires_in ?? 3e3) - 60) * 1e3;
+    const disk = loadCreds();
+    saveCreds({ ...disk ?? c, refreshToken: c.refreshToken, accessToken: c.accessToken, accessExpiresAt: c.accessExpiresAt });
+    return c.accessToken;
+  }
+  async rpc(method, params, signal, notify = false) {
+    const headers = {
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+      authorization: `Bearer ${await this.token()}`
+    };
+    if (this.sid) headers["mcp-session-id"] = this.sid;
+    const body = { jsonrpc: "2.0", method, params };
+    if (!notify) body.id = this.rpcId++;
+    const res = await fetch(`${this.creds.baseUrl}/mcp`, { method: "POST", headers, body: JSON.stringify(body), signal });
+    const sid = res.headers.get("mcp-session-id");
+    if (sid) this.sid = sid;
+    if (notify) return null;
+    if (!res.ok) throw new Error(`MCP ${res.status}: ${(await res.text()).slice(0, 300)}`);
+    const text = await res.text();
+    const dataLine = text.startsWith("{") ? text : text.split("\n").filter((l) => l.startsWith("data:")).map((l) => l.slice(5).trim()).pop() ?? "{}";
+    const msg = JSON.parse(dataLine);
+    if (msg.error) throw new Error(`MCP error: ${JSON.stringify(msg.error)}`);
+    return msg.result;
+  }
+  async init(signal) {
+    this.sid = void 0;
+    await this.rpc("initialize", { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "qwen-bluechatbox", version: PLUGIN_VERSION } }, signal);
+    await this.rpc("notifications/initialized", {}, signal, true);
+  }
+  async call(tool, args = {}, signal) {
+    if (hooks.call) return hooks.call(this, tool, args, signal);
+    return this.callRaw(tool, args, signal);
+  }
+  /** The tool call as sent, without the encryption layer. */
+  async callRaw(tool, args = {}, signal) {
+    if (!this.sid) await this.init(signal);
+    let r;
+    try {
+      r = await this.rpc("tools/call", { name: tool, arguments: args }, signal);
+    } catch (e) {
+      if (signal?.aborted) throw e;
+      this.sid = void 0;
+      await this.init(signal);
+      r = await this.rpc("tools/call", { name: tool, arguments: args }, signal);
+    }
+    const t = r?.content?.find((c) => c.type === "text")?.text;
+    if (r?.isError) throw new Error(`${tool}: ${t}`);
+    if (r?.structuredContent !== void 0) return r.structuredContent;
+    try {
+      return JSON.parse(t);
+    } catch {
+      return t;
+    }
+  }
+};
+
+// src/local-ipc.ts
+import fs2 from "node:fs";
+import net from "node:net";
+import os2 from "node:os";
+import path2 from "node:path";
+var pointerPath = () => path2.join(process.env.QWEN_HOME || path2.join(os2.homedir(), ".qwen"), "bluechatbox-state-dir");
+function readStatePointer() {
+  try {
+    const d = fs2.readFileSync(pointerPath(), "utf8").trim();
+    return d || void 0;
+  } catch {
+    return void 0;
+  }
+}
+var socketPath = () => process.platform === "win32" ? `\\\\.\\pipe\\bluechatbox-${Buffer.from(stateDir()).toString("hex").slice(-24)}` : path2.join(stateDir(), "agent.sock");
+function ask(op, args, timeoutMs = 6e4) {
+  return new Promise((resolve, reject) => {
+    const sock = net.connect(socketPath());
+    let buf2 = "", done = false;
+    const finish = (f) => {
+      if (!done) {
+        done = true;
+        clearTimeout(t);
+        sock.destroy();
+        f();
+      }
+    };
+    const t = setTimeout(() => finish(() => reject(new Error("The BlueChatBox channel didn't answer in time."))), timeoutMs);
+    sock.setEncoding("utf8");
+    sock.on("connect", () => sock.write(JSON.stringify({ id: 1, op, args }) + "\n"));
+    sock.on("data", (d) => {
+      buf2 += d;
+      const i = buf2.indexOf("\n");
+      if (i < 0) return;
+      let r;
+      try {
+        r = JSON.parse(buf2.slice(0, i));
+      } catch {
+        r = { ok: false, error: "bad answer" };
+      }
+      finish(() => r.ok ? resolve(String(r.result ?? "")) : reject(new Error(r.error)));
+    });
+    sock.on("error", (e) => finish(() => {
+      const err = new Error("The BlueChatBox channel isn't running.");
+      err.code = ["ENOENT", "ECONNREFUSED", "ENOTSOCK"].includes(e?.code) ? "NO_CHANNEL" : e?.code;
+      reject(err);
+    }));
+  });
+}
+
+// src/media.ts
+import fs3 from "node:fs";
+import path3 from "node:path";
+var MAX_IN_BYTES = 20 * 1024 * 1024;
+var MAX_OUT_BYTES = 10 * 1024 * 1024;
+var EXT = {
+  "image/png": ".png",
+  "image/jpeg": ".jpg",
+  "image/gif": ".gif",
+  "image/webp": ".webp",
+  "image/heic": ".heic",
+  "application/pdf": ".pdf",
+  "video/mp4": ".mp4",
+  "video/quicktime": ".mov",
+  "video/webm": ".webm",
+  "audio/mpeg": ".mp3",
+  "audio/mp4": ".m4a",
+  "audio/ogg": ".ogg",
+  "audio/aac": ".aac",
+  "text/plain": ".txt",
+  "text/csv": ".csv",
+  "text/markdown": ".md",
+  "application/json": ".json",
+  "application/zip": ".zip"
+};
+var MIME_BY_EXT = Object.fromEntries(Object.entries(EXT).map(([m, e]) => [e, m]));
+MIME_BY_EXT[".jpeg"] = "image/jpeg";
+MIME_BY_EXT[".htm"] = "text/html";
+MIME_BY_EXT[".html"] = "text/html";
+MIME_BY_EXT[".ts"] = "text/plain";
+MIME_BY_EXT[".js"] = "text/plain";
+MIME_BY_EXT[".py"] = "text/plain";
+function readLocalFile(p, cwd) {
+  const real = fs3.realpathSync(path3.resolve(cwd, p.replace(/^@/, "")));
+  const own = (() => {
+    try {
+      return fs3.realpathSync(stateDir());
+    } catch {
+      return stateDir();
+    }
+  })();
+  if ((real === own || real.startsWith(own + path3.sep)) && !real.startsWith(path3.join(own, "inbox") + path3.sep)) throw new Error("That file can't be sent.");
+  const st = fs3.statSync(real);
+  if (!st.isFile()) throw new Error(`${p} is not a file`);
+  if (st.size > MAX_OUT_BYTES) throw new Error(`File is ${(st.size / 1048576).toFixed(1)} MB; BlueChatBox accepts up to 10 MB per file`);
+  return { data: fs3.readFileSync(real).toString("base64"), filename: path3.basename(real), mime: MIME_BY_EXT[path3.extname(real).toLowerCase()] };
+}
+
+// src/text.ts
+var MAX_MSG = 3900;
+function splitText(text, max = MAX_MSG) {
+  const out = [];
+  let rest = text.trim();
+  while (rest.length > max) {
+    let cut = rest.lastIndexOf("\n\n", max);
+    if (cut < max * 0.5) cut = rest.lastIndexOf("\n", max);
+    if (cut < max * 0.5) cut = rest.lastIndexOf(" ", max);
+    if (cut < max * 0.5) cut = max;
+    out.push(rest.slice(0, cut).trim());
+    rest = rest.slice(cut).trim();
+  }
+  if (rest) out.push(rest);
+  return out;
+}
+function bcbBullets(text) {
+  let inCode = false;
+  return text.split("\n").map((line) => {
+    if (/^\s*```/.test(line)) {
+      inCode = !inCode;
+      return line;
+    }
+    if (inCode) return line;
+    return line.replace(/^(\s*)[-*] (?=\S)/, "$1\u2022 ");
+  }).join("\n");
+}
+
+// src/mcp.ts
+setStateDir(process.env.BLUECHATBOX_STATE_DIR || readStatePointer());
+var TOOLS = [
+  {
+    name: "bluechatbox_send",
+    description: "Send your owner a message in the BlueChatBox app on their phone, right now. Use it when they asked to be told when something finishes, or for a short progress note during a long job. Don't use it for your reply to a message that came from BlueChatBox: that reply is sent for you.",
+    inputSchema: { type: "object", properties: { text: { type: "string", description: "The message (plain text, up to a few paragraphs)." } }, required: ["text"] }
+  },
+  {
+    name: "bluechatbox_send_file",
+    description: "Send a file or image from this computer to your owner in BlueChatBox (up to 10 MB). Give its path; add a short caption if useful.",
+    inputSchema: { type: "object", properties: {
+      path: { type: "string", description: "Path of the file, absolute or relative to the working folder." },
+      caption: { type: "string", description: "Optional short caption." }
+    }, required: ["path"] }
+  },
+  {
+    name: "bluechatbox_choices",
+    description: "When replying in BlueChatBox with a question that has a few clear answers, call this first to show them as tap buttons under your reply (2 to 6 short answers). Then ask the question in your reply as usual. A tap sends that answer back as your owner's next message.",
+    inputSchema: { type: "object", properties: { choices: { type: "array", items: { type: "string" }, minItems: 2, maxItems: 6, description: "The answers, a few words each." } }, required: ["choices"] }
+  },
+  {
+    name: "bluechatbox_react",
+    description: "React with one emoji (like \u{1F44D} or \u2764\uFE0F) to your owner's latest BlueChatBox message, instead of or as well as replying.",
+    inputSchema: { type: "object", properties: { emoji: { type: "string", description: "One emoji." } }, required: ["emoji"] }
+  }
+];
+async function direct(op, args) {
+  const cr = loadCreds();
+  if (!cr?.ownerChatId) throw new Error("BlueChatBox isn't connected on this computer yet. Your owner can connect it with the BlueChatBox extension's setup command.");
+  const c = new BcbClient(cr);
+  if (op === "send") {
+    for (const part of splitText(bcbBullets(String(args.text ?? "")))) await c.call("send_message", { chat_id: cr.ownerChatId, content: part });
+    return "Sent to your owner in BlueChatBox.";
+  }
+  if (op === "send_file") {
+    const f = readLocalFile(String(args.path), process.cwd());
+    await c.call("send_file", { chat_id: cr.ownerChatId, data_base64: f.data, filename: f.filename, ...f.mime ? { mime_type: f.mime } : {}, ...args.caption ? { caption: String(args.caption) } : {} });
+    return `Sent ${f.filename} to your owner in BlueChatBox.`;
+  }
+  throw new Error("This works only while the BlueChatBox channel is running (qwen channel start bluechatbox).");
+}
+async function call(name, args) {
+  const op = { bluechatbox_send: "send", bluechatbox_send_file: "send_file", bluechatbox_choices: "choices", bluechatbox_react: "react" }[name];
+  if (!op) throw new Error(`Unknown tool ${name}`);
+  if (op === "send_file" && args?.path) args = { ...args, cwd: process.cwd() };
+  try {
+    return await ask(op, args);
+  } catch (e) {
+    if (e?.code !== "NO_CHANNEL") throw e;
+    try {
+      return await direct(op, args);
+    } catch (d) {
+      if (/end-to-end encrypted/i.test(String(d?.message))) throw new Error("Your chat with your owner is end-to-end encrypted, so messages can be sent only while the BlueChatBox channel is running (qwen channel start bluechatbox).");
+      throw d;
+    }
+  }
+}
+function reply(msg) {
+  process.stdout.write(JSON.stringify(msg) + "\n");
+}
+var buf = "";
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", (chunk) => {
+  buf += chunk;
+  let i;
+  while ((i = buf.indexOf("\n")) >= 0) {
+    const line = buf.slice(0, i).trim();
+    buf = buf.slice(i + 1);
+    if (!line) continue;
+    let m;
+    try {
+      m = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    void handle(m);
+  }
+});
+process.stdin.on("end", () => process.exit(0));
+async function handle(m) {
+  const { id, method, params } = m;
+  if (id === void 0 || id === null) return;
+  try {
+    if (method === "initialize") {
+      reply({ jsonrpc: "2.0", id, result: { protocolVersion: params?.protocolVersion ?? "2025-03-26", capabilities: { tools: {} }, serverInfo: { name: "bluechatbox", version: PLUGIN_VERSION } } });
+    } else if (method === "tools/list") {
+      reply({ jsonrpc: "2.0", id, result: { tools: TOOLS } });
+    } else if (method === "tools/call") {
+      try {
+        const text = await call(String(params?.name), params?.arguments ?? {});
+        reply({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text }] } });
+      } catch (e) {
+        reply({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: String(e?.message ?? e) }], isError: true } });
+      }
+    } else if (method === "ping") {
+      reply({ jsonrpc: "2.0", id, result: {} });
+    } else {
+      reply({ jsonrpc: "2.0", id, error: { code: -32601, message: `Method not found: ${method}` } });
+    }
+  } catch (e) {
+    reply({ jsonrpc: "2.0", id, error: { code: -32603, message: String(e?.message ?? e) } });
+  }
+}
