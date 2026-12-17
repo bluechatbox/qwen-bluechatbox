@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.4.3
+- With end-to-end encryption on for your chats with the agent, its replies in group chats were held back as if the group were encrypted too. Groups aren't part of your chats' encryption switch, so replies there now go out.
+
 ## 0.4.2
 - A group message whose reply was cut short by a crash or restart is answered again on the next start, as the person who sent it (with their rights, not the owner's). Before, only the owner's own chats were covered.
 - A meeting point reaches the agent as a meeting point, not as a plain location.

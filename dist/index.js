@@ -29093,7 +29093,7 @@ import fs3 from "node:fs";
 import os2 from "node:os";
 import path3 from "node:path";
 var DEFAULT_BASE = "https://bluechatbox.com";
-var PLUGIN_VERSION = "0.4.2";
+var PLUGIN_VERSION = "0.4.3";
 var hooks = {};
 var dirOverride;
 function setStateDir(dir) {
@@ -29835,6 +29835,7 @@ var E2e = class _E2e {
     return st?.on?.[main] === true ? Number(st?.gen?.[main] ?? 0) : void 0;
   }
   async guardOff(chatId, s) {
+    if (!s?.group_chat_id && chatId !== this.creds.ownerChatId && !this.isPairChat(chatId)) return s;
     const main = String(s?.group_chat_id ?? this.creds.ownerChatId ?? chatId);
     if (s?.on) {
       if (this.st) {

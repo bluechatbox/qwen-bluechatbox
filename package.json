@@ -1,6 +1,6 @@
 {
   "name": "@bluechatbox/qwen-bluechatbox",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "description": "Chat with your Qwen Code agent from the BlueChatBox app on iPhone, Android, Mac and web",
   "type": "module",
   "license": "MIT",
