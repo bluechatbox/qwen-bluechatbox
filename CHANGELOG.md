@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0
+- Side chats: each is its own Qwen Code conversation, with its title, Instructions and "Continue in new chat" context; the agent can start one (`bluechatbox_new_chat`, with Move / Stay here when the owner asks for that).
+- Scheduled jobs: `bluechatbox_schedule` / `_schedules` / `_unschedule`. The plugin runs them and keeps the app's Scheduled list current; pause, resume (also into another chat) and delete in the app work.
+- Group chats: answers when addressed; others' messages are background. Anyone can chat; for someone else, commands and file changes need the owner's OK on their card (BlueChatBox's ask_owner), and reading files or searching is only for the owner. The owner's own group requests are confirmed on their card.
+- Voice notes become text with the owner's own OpenAI or Groq key (`transcription`, `transcriptionApiKey`).
+- The owner's reactions reach the agent.
+- Encryption now covers side-chat titles and Instructions and the Scheduled list (the OpenClaw plugin's encryption module).
+- `approvalMode` now sets how the owner's own requests are approved; Qwen Code always runs in its asking mode so group requests can be checked.
+
 ## 0.2.0
 - Task cards: a reply that takes more than about 20 seconds gets a card with the current step and a Stop button (encrypted too).
 - Qwen Code's questions show as buttons, one question at a time; typed answers count.

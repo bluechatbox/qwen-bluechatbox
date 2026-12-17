@@ -1,59 +1,68 @@
-// Simulation of the channel's own logic against a fake BlueChatBox and a stub Qwen Code bridge:
-// owner-only receiving, streaming edits, permission buttons, silent replies, long replies, /cancel wiring.
-// Run: npm test (after npm run build).
+// Simulation of the channel's own logic against a fake BlueChatBox and a stub Qwen Code bridge.
+// Runs on the TypeScript sources: node --experimental-transform-types --import ./test/ts-resolve.mjs test/channel-sim.mjs
 import os from "node:os";
 import fs from "node:fs";
 import path from "node:path";
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "bcb-qwen-sim-"));
 process.env.QWEN_HOME = tmp;
-const { BlueChatBoxChannel, plugin } = await import("../dist/index.js");
+const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
+const { BlueChatBoxChannel, plugin } = await import(path.join(root, "src/index.ts"));
+const jb = await import(path.join(root, "src/jobs.ts"));
+const gr = await import(path.join(root, "src/groups.ts"));
+const sc = await import(path.join(root, "src/sidechats.ts"));
+const voice = await import(path.join(root, "src/voice.ts"));
 
 let pass = 0, fail = 0;
 const ok = (c, name) => { if (c) { pass++; } else { fail++; console.log("FAIL:", name); } };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-
 const noop = () => {};
 const bridge = new Proxy({}, { get: (_t, k) => k === "then" ? undefined : (k === "on" || k === "off" || k === "removeListener") ? noop : () => Promise.resolve(undefined) });
 
+// ---- setup -------------------------------------------------------------------------------------------------
 ok(plugin.channelType === "bluechatbox" && plugin.displayName === "BlueChatBox", "plugin ids");
 const ch = plugin.createChannel("bluechatbox", { type: "bluechatbox", token: "", allowedUsers: [], sessionScope: "user", cwd: tmp, stateDir: path.join(tmp, "state") }, bridge);
 ok(ch instanceof BlueChatBoxChannel, "createChannel builds the channel");
-ok(ch.config?.privatePolicy === "open" || ch.cfg?.privatePolicy === "open", "base allowlist opened (owner filter is the plugin's)");
-ok(typeof ch.cfg.instructions === "string" && ch.cfg.instructions.includes("BlueChatBox"), "default instructions");
+ok(ch.cfg.privatePolicy === "open", "base allowlist opened (owner filter is the plugin's)");
+ok(ch.cfg.approvalMode === "default" && ch.cfg.ownerApprovalMode === "yolo", "Qwen Code asks; the owner's requests are allowed at once by default");
+const planCh = plugin.createChannel("b2", { type: "bluechatbox", token: "", allowedUsers: [], sessionScope: "user", cwd: tmp, approvalMode: "plan" }, bridge);
+ok(planCh.cfg.approvalMode === "plan", "plan stays plan");
+ok(/BlueChatBox/.test(ch.cfg.instructions), "default instructions");
 
-// A fake BlueChatBox client.
 const calls = [];
-let nextId = 1;
-ch.client = { call: async (tool, args) => { calls.push({ tool, args }); return tool === "send_message" ? { message: { id: `m${nextId++}` } } : {}; } };
+let nextId = 1, askReply = { decision: "pending", request_id: "req-1" };
+ch.client = { call: async (tool, args) => {
+  calls.push({ tool, args });
+  if (tool === "send_message") return { message: { id: `m${nextId++}` } };
+  if (tool === "ask_owner") return askReply;
+  if (tool === "new_chat") return { chat_id: "11111111-2222-4333-8444-555555555555" };
+  if (tool === "read_messages") return { messages: [] };
+  return {};
+} };
 ch.creds = { ownerChatId: "chat-1", ownerUserId: "owner-1", ownerName: "Ann", agentName: "Qwen Code" };
 const inbound = [];
 ch.handleInbound = async env => { inbound.push(env); };
-
-// Receiving: only the owner, in the owner's chat, never our own echoes, never twice.
 const sig = new AbortController().signal;
-await ch.onMessage({ id: "a", chat_id: "chat-1", user_id: "owner-1", content: "hello" }, sig);
-await ch.onMessage({ id: "a", chat_id: "chat-1", user_id: "owner-1", content: "hello" }, sig);
-await ch.onMessage({ id: "b", chat_id: "chat-1", user_id: "stranger", content: "hi" }, sig);
-await ch.onMessage({ id: "c", chat_id: "other", user_id: "owner-1", content: "hi" }, sig);
-await ch.onMessage({ id: "d", chat_id: "chat-1", user_id: "owner-1", is_ai: true, content: "echo" }, sig);
-await ch.onMessage({ id: "e", chat_id: "chat-1", user_id: "owner-1", content: "" }, sig);
-ok(inbound.length === 1, "only one owner message passed on");
-const env = inbound[0];
-ok(env?.text === "hello" && env.senderId === "owner-1" && env.chatId === "chat-1" && env.isGroup === false, "envelope fields");
+const msg = (o) => ch.onMessage({ chat_id: "chat-1", user_id: "owner-1", ...o }, sig);
+const tools = calls;
 
-// An unknown owner (no pinned user id) is never trusted.
+// ---- receiving: owner only ---------------------------------------------------------------------------------
+await msg({ id: "a", content: "hello" });
+await msg({ id: "a", content: "hello" });
+await msg({ id: "b", user_id: "stranger", content: "hi" });
+await msg({ id: "c", chat_id: "other", content: "hi" });
+await msg({ id: "d", is_ai: true, content: "echo" });
+await msg({ id: "e", content: "" });
+ok(inbound.length === 1 && inbound[0].text === "hello" && inbound[0].senderId === "owner-1" && inbound[0].chatId === "chat-1", "only the owner's message passed on");
 const saved = ch.creds.ownerUserId; ch.creds.ownerUserId = undefined;
-await ch.onMessage({ id: "f", chat_id: "chat-1", user_id: "owner-1", content: "x" }, sig);
+await msg({ id: "f", content: "x" });
 ok(inbound.length === 1, "no pinned owner: nothing passed on");
 ch.creds.ownerUserId = saved;
-
-// Attachment links outside BlueChatBox's storage are not downloaded.
 calls.length = 0;
-await ch.onMessage({ id: "g", chat_id: "chat-1", user_id: "owner-1", content: "look ![image](https://evil.example.com/x.png)" }, sig);
+await msg({ id: "g", content: "look ![image](https://evil.example.com/x.png)" });
 ok(inbound.at(-1)?.text === "look" && !inbound.at(-1)?.attachments, "foreign image link not fetched");
 ok(calls.some(c => c.tool === "send_message" && /couldn't open/.test(c.args.content)), "owner told the file couldn't be opened");
 
-// Streaming: first frame marked streaming, edits, then streaming_done with the full text.
+// ---- streaming ---------------------------------------------------------------------------------------------
 calls.length = 0;
 const seg = { segmentId: "s1", sessionId: "sess", runId: "r1" };
 ch.onResponseChunk("chat-1", "**", "sess", seg);
@@ -68,83 +77,58 @@ ch.onResponseChunk("chat-1", ", more text", "sess", seg);
 await sleep(50);
 ok(calls[1]?.tool === "edit_message" && calls[1].args.streaming === true && calls[1].args.content.includes("more text"), "streaming edit");
 await ch.onResponseComplete("chat-1", "**Hello there**, more text. Done.", "sess", seg);
-const last = calls.at(-1);
-ok(last.tool === "edit_message" && last.args.streaming_done === true && last.args.content.endsWith("Done."), "final edit marks streaming_done");
-ok(!ch.streams.size, "stream closed");
-
-// A reply that never streamed goes out whole.
+ok(calls.at(-1).tool === "edit_message" && calls.at(-1).args.streaming_done === true && calls.at(-1).args.content.endsWith("Done."), "final edit marks streaming_done");
 calls.length = 0;
 await ch.onResponseComplete("chat-1", "- one\n- two", "sess2", { segmentId: "s2" });
 ok(calls.length === 1 && calls[0].args.content === "• one\n• two" && calls[0].args.streaming === undefined, "plain send with app bullets");
-
-// Silent replies send nothing.
 calls.length = 0;
 ch.onResponseChunk("chat-1", "[SIL", "sess3", { segmentId: "s3" });
 await sleep(20);
 await ch.onResponseComplete("chat-1", "[SILENT]", "sess3", { segmentId: "s3" });
 await ch.sendMessage("chat-1", "NO_REPLY");
 ok(calls.length === 0, "silent replies stay silent");
-
-// Long replies are split.
 calls.length = 0;
 await ch.onResponseComplete("chat-1", ("word ".repeat(900) + "\n\n").repeat(2), "sess4", { segmentId: "s4" });
-ok(calls.length === 3 && calls.every(c => c.args.content.length <= 3900), "long reply split into messages under the limit");
+ok(calls.length === 3 && calls.every(c => c.args.content.length <= 3900), "long reply split");
 
-// Permission request: buttons, then a tap answers it and isn't passed on as a message.
-calls.length = 0;
-let answered, settled;
-const res = await ch.presentPermissionRequest({
-  requestId: "p1", sessionId: "sess", runId: "r1", owner: {}, target: { chatId: "chat-1" }, title: "Run `ls`",
-  decisions: [{ kind: "allow_once", label: "Allow" }, { kind: "reject_once", label: "Reject" }],
-  onSettled: l => { settled = l; return () => { settled = undefined; }; }, respond: async k => { answered = k; return true; },
-});
-ok(res.kind === "presented", "permission presented");
-ok(calls[0]?.args.buttons?.map(b => b.label).join() === "Allow,Reject" && calls[0].args.content.includes("Run `ls`"), "permission buttons sent");
+// ---- approvals in the owner's chats ------------------------------------------------------------------------
+const decisions = [{ kind: "allow_once", label: "Allow" }, { kind: "deny", label: "Reject" }];
+let answered;
+const perm = (o) => ({ requestId: o.id, sessionId: o.session ?? "sess", runId: "r1", owner: {}, target: { chatId: o.chat ?? "chat-1" }, title: o.title ?? "Run `ls`",
+  decisions, onSettled: () => noop, respond: async k => { answered = k; return true; } });
+let res = await ch.presentPermissionRequest(perm({ id: "p0" }));
+ok(res.kind === "handled" && answered === "allow_once", "owner's requests allowed at once (yolo)");
+ch.cfg.ownerApprovalMode = "default"; answered = undefined; calls.length = 0;
+res = await ch.presentPermissionRequest(perm({ id: "p1" }));
+ok(res.kind === "presented" && calls[0]?.args.buttons?.map(b => b.label).join() === "Allow,Reject", "with approvalMode default: buttons");
 const before = inbound.length;
-await ch.onMessage({ id: "h", chat_id: "chat-1", user_id: "owner-1", content: "allow" }, sig);
+await msg({ id: "h", content: "allow" });
 ok(answered === "allow_once" && inbound.length === before && !ch.pending.size, "tap answers the request");
-await ch.onMessage({ id: "i", chat_id: "chat-1", user_id: "owner-1", content: "Allow" }, sig);
-ok(inbound.length === before + 1, "later 'Allow' is an ordinary message");
-const other = await ch.presentPermissionRequest({ requestId: "p2", sessionId: "s", runId: "r", owner: {}, target: { chatId: "elsewhere" }, title: "x", decisions: [{ kind: "allow_once", label: "Allow" }], onSettled: () => noop, respond: async () => true });
-ok(other.kind === "unsupported", "requests for other chats aren't shown");
+await msg({ id: "i", content: "Allow" });
+ok(inbound.length === before + 1, "a later 'Allow' is an ordinary message");
+ch.cfg.ownerApprovalMode = "yolo";
 
-// Tool activity beside the typing dots.
-const statuses = [];
-ch.typing = { activity: s => { statuses.push(s); }, set: noop, done: noop };
-ch.typingTimer = setInterval(noop, 100000);
-ch.onToolCall("chat-1", { kind: "execute", title: "ls -la" });
-ch.onToolCall("chat-1", { kind: "fetch", title: "https://example.com" });
-ch.onToolCall("chat-1", { kind: "search", title: "WebSearch: weather" });
-clearInterval(ch.typingTimer);
-ok(statuses[0] === "Running a command" && statuses[1] === "Reading a web page" && statuses[2] === "Searching the web", "tool status labels");
-
-// /cancel and /stop are registered.
-ok(ch.commands.has("cancel") && ch.commands.has("stop"), "/cancel and /stop registered");
-
-// Buttons under the next reply (bluechatbox_choices): the reply is held back and sent whole with them.
+// ---- the agent's tools ------------------------------------------------------------------------------------
 calls.length = 0;
 ok(/buttons will appear/.test(await ch.toolRequest("choices", { choices: ["Red", "Green", "Blue"] })), "choices accepted");
 ch.onResponseChunk("chat-1", "Which colour", "sess5", { segmentId: "s5" });
 ch.streams.get("s5").at = 0;
 ch.onResponseChunk("chat-1", " do you want?", "sess5", { segmentId: "s5" });
 await sleep(30);
-ok(calls.length === 0, "reply with buttons isn't streamed");
+ok(calls.length === 0, "a reply with buttons isn't streamed");
 await ch.onResponseComplete("chat-1", "Which colour do you want?", "sess5", { segmentId: "s5" });
 ok(calls.length === 1 && calls[0].args.buttons?.map(b => b.label).join() === "Red,Green,Blue", "reply sent with the buttons");
-ok(!ch.choices, "buttons used once");
-await ch.toolRequest("choices", ["x"]).then(() => ok(false, "one choice refused"), () => ok(true, "one choice refused"));
-
-// The agent's other tools go through the channel.
+ok(!ch.choices.get("chat-1"), "buttons used once");
+await ch.toolRequest("choices", { choices: ["x"] }).then(() => ok(false, "one choice refused"), () => ok(true, "one choice refused"));
 calls.length = 0;
-ok(/Sent/.test(await ch.toolRequest("send", { text: "- done" })) && calls[0].args.content === "• done", "send tool");
-ch.lastInbound = "msg-9";
+ok(/Sent/.test(await ch.toolRequest("send", { text: "- done" })) && calls[0].args.content === "• done" && calls[0].args.chat_id === "chat-1", "send tool");
 await ch.toolRequest("react", { emoji: "👍" });
-ok(calls.at(-1).tool === "react_to_message" && calls.at(-1).args.message_id === "msg-9", "react tool");
+ok(calls.at(-1).tool === "react_to_message" && calls.at(-1).args.message_id === "i", "react tool: the latest message");
 fs.writeFileSync(path.join(tmp, "note.txt"), "hello");
 await ch.toolRequest("send_file", { path: "note.txt", cwd: tmp, caption: "here" });
 ok(calls.at(-1).tool === "send_file" && calls.at(-1).args.filename === "note.txt" && calls.at(-1).args.caption === "here", "send_file tool");
 
-// Qwen Code's questions: buttons, one question at a time, typed answers count.
+// ---- Qwen Code's questions ---------------------------------------------------------------------------------
 calls.length = 0;
 let resp;
 const q = await ch.presentUserInputRequest({
@@ -157,25 +141,25 @@ const q = await ch.presentUserInputRequest({
 });
 ok(q.kind === "presented" && calls[0].args.buttons?.map(b => b.label).join() === "Tea,Coffee" && /Coffee \(recommended\)/.test(calls[0].args.content), "first question with buttons");
 const n0 = inbound.length;
-await ch.onMessage({ id: "q-a", chat_id: "chat-1", user_id: "owner-1", content: "coffee" }, sig);
+await msg({ id: "q-a", content: "coffee" });
 ok(calls.at(-1).args.buttons?.map(b => b.label).join() === "Small,Large" && !resp, "second question follows");
-await ch.onMessage({ id: "q-b", chat_id: "chat-1", user_id: "owner-1", content: "medium, please" }, sig);
+await msg({ id: "q-b", content: "medium, please" });
 ok(resp?.outcome?.optionId === "submit" && resp.answers.drink === "Coffee" && resp.answers.size === "medium, please" && inbound.length === n0, "answers returned, not passed on");
 
-// Task cards: after 20 s a card with the step; Stop on it cancels that run; the card ends as Stopped.
+// ---- task cards and Stop ------------------------------------------------------------------------------------
 calls.length = 0;
 ch.tasksOn = true;
 let cancelled;
 ch.requestActivePromptCancellation = async (sid) => { cancelled = sid; return true; };
 ch.inboundText.set("m-long", "please refactor the parser");
 ch.onPromptStart("chat-1", "sess-L", "m-long");
-const run = ch.run;
+const run = ch.runs.get("sess-L");
 ok(run && run.title === "Refactor the parser", "run titled from the message");
-clearTimeout(run.cardTimer);
-ch.run = run;
-await (async () => { const r = run; r.card = "card-1"; })();
-ch.onToolCall("chat-1", { kind: "execute", title: "npm test" });
+clearTimeout(run.cardTimer); run.card = "card-1";
+ch.onToolCall("chat-1", { sessionId: "sess-L", kind: "execute", title: "npm test" });
 ok(run.step === "Running a command", "step follows tool calls");
+ch.onToolCall("chat-1", { sessionId: "sess-L", kind: "search", title: "WebSearch: weather" });
+ok(run.step === "Searching the web", "web search label");
 await ch.onChatEvent({ type: "task.stop", task_id: "someone-else" });
 ok(!cancelled, "Stop for another task ignored");
 await ch.onChatEvent({ type: "task.stop", task_id: run.id, message_id: "card-1" });
@@ -183,8 +167,193 @@ ok(cancelled === "sess-L" && run.state === "stopped", "Stop cancels the run");
 ch.onPromptEnd("chat-1", "sess-L");
 await sleep(30);
 const lastEdit = calls.filter(c => c.tool === "edit_message").at(-1);
-ok(lastEdit?.args.task?.status === "stopped" && /Stopped/.test(lastEdit.args.content) && !ch.run, "card ends as Stopped");
-clearInterval(ch.typingTimer);
+ok(lastEdit?.args.task?.status === "stopped" && /Stopped/.test(lastEdit.args.content) && !ch.runs.size, "card ends as Stopped");
+
+// ---- side chats ---------------------------------------------------------------------------------------------
+sc.side.on = true; sc.side.mainChatId = "chat-1";
+const SIDE = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+await ch.applyChatEvent({ type: "chat.created", chat_id: SIDE, title: "" });
+calls.length = 0;
+const nIn = inbound.length;
+await msg({ id: "s-1", chat_id: SIDE, content: "Plan my trip to Japan in April" });
+ok(inbound.length === nIn + 1 && inbound.at(-1).chatId === SIDE && inbound.at(-1).senderId === "owner-1", "side chat message passed on in its own chat");
+await sleep(20);
+ok(calls.some(c => c.tool === "set_chat_title" && c.args.chat_id === SIDE && /Plan my trip to Japan/.test(c.args.title)), "new side chat titled from the first message");
+await ch.applyChatEvent({ type: "chat.description_changed", chat_id: SIDE, description: "Answer in French." });
+await msg({ id: "s-2", chat_id: SIDE, content: "And hotels?" });
+ok(/instructions for this chat.*Answer in French/s.test(inbound.at(-1).text) && /Answer in French/.test(inbound.at(-1).text), "the chat's Instructions ride along");
+await msg({ id: "s-3", chat_id: SIDE, user_id: "stranger", content: "hi" });
+ok(inbound.at(-1).text !== "hi", "side chat: owner only");
+// The agent starts a side chat: with "ask", the owner gets Move / Stay here.
+calls.length = 0;
+ch.onPromptStart("chat-1", "sess-N", "x");
+await ch.applyChatEvent({ type: "settings.changed", new_chats: "ask" });
+const askText = await ch.toolRequest("new_chat", { title: "Garden ideas", first_message: "Here are some ideas…" });
+const askMsg = calls.find(c => c.tool === "send_message" && c.args.buttons);
+ok(/Move \/ Stay here/.test(askText) && askMsg?.args.buttons.map(b => b.label).join() === "Move,Stay here" && askMsg.args.chat_id === "chat-1", "new chat asks first");
+const askId = `m${nextId - 1}`;
+await msg({ id: "tap-1", content: "Move", answered_button: askId, button_index: 0 });
+ok(calls.some(c => c.tool === "new_chat" && c.args.title === "Garden ideas" && c.args.approval_message_id === askId) && /tapped Move/.test(inbound.at(-1).text), "Move starts the chat and tells the agent");
+ch.onPromptEnd("chat-1", "sess-N"); await sleep(10);
+await ch.applyChatEvent({ type: "settings.changed", new_chats: "off" });
+ch.onPromptStart("chat-1", "sess-O", "y");
+await ch.toolRequest("new_chat", { title: "X", first_message: "Y" }).then(() => ok(false, "new chats off"), e => ok(/turned off/.test(e.message), "new chats off"));
+ch.onPromptEnd("chat-1", "sess-O"); await sleep(10);
+
+// ---- scheduled jobs ----------------------------------------------------------------------------------------
+ok((() => { try { jb.parseCron("0 9 * * 1-5"); jb.parseCron("*/15 * * * *"); return true; } catch { return false; } })(), "cron parses");
+ok((() => { try { jb.parseCron("61 * * * *"); return false; } catch { return true; } })(), "bad cron refused");
+const mon9 = new Date(2026, 11, 14, 8, 30).getTime();   // a Monday 8:30
+ok(jb.nextRun({ cron: "0 9 * * 1-5" }, mon9) === new Date(2026, 11, 14, 9, 0).getTime(), "next weekday 9:00");
+const fri10 = new Date(2026, 11, 18, 10, 0).getTime();   // Friday 10:00
+ok(jb.nextRun({ cron: "0 9 * * 1-5" }, fri10) === new Date(2026, 11, 21, 9, 0).getTime(), "skips the weekend");
+ok(jb.nextRun({ every_minutes: 30 }, 1000 + 45 * 60000, 1000) === 1000 + 60 * 60000, "every 30 min from creation");
+calls.length = 0;
+ch.onPromptStart("chat-1", "sess-J", "z");
+const made = await ch.toolRequest("schedule", { title: "Morning news", prompt: "Summarise the news", cron: "0 8 * * *" });
+ok(/Scheduled "Morning news"/.test(made), "job scheduled from the chat");
+await ch.toolRequest("schedule", { title: "Bad", prompt: "x", cron: "0 8 * * *", every_minutes: 10 }).then(() => ok(false, "one schedule only"), () => ok(true, "one schedule only"));
+ch.onPromptEnd("chat-1", "sess-J"); await sleep(10);
+await ch.reportJobs(true);
+const rep = calls.filter(c => c.tool === "report_scheduled_jobs").at(-1);
+const job = rep?.args.jobs?.[0];
+ok(job && job.title === "Morning news" && job.schedule === "cron 0 8 * * *" && job.paused === false && job.next_run_at, "job reported to BlueChatBox");
+await ch.applyChatEvent({ type: "job.pause", job_id: job.job_id });
+await ch.reportJobs();
+ok(calls.filter(c => c.tool === "report_scheduled_jobs").at(-1).args.jobs[0].paused === true, "pause from the app");
+await ch.applyChatEvent({ type: "job.resume", job_id: job.job_id, move_to_chat_id: SIDE });
+await ch.reportJobs();
+const resumed = calls.filter(c => c.tool === "report_scheduled_jobs").at(-1).args.jobs[0];
+ok(resumed.paused === false && resumed.chat_id === SIDE, "resume from the app, moved to a side chat");
+// A due job runs in its chat.
+const nIn2 = inbound.length;
+await ch.applyChatEvent({ type: "job.delete", job_id: job.job_id });
+await ch.reportJobs();
+ok(calls.filter(c => c.tool === "report_scheduled_jobs").at(-1).args.jobs.length === 0, "delete from the app");
+ch.onPromptStart("chat-1", "sess-K", "k");
+await ch.toolRequest("schedule", { title: "Soon", prompt: "Say hi", at: new Date(Date.now() + 60_000).toISOString() });
+ch.onPromptEnd("chat-1", "sess-K"); await sleep(10);
+const realNow = Date.now; Date.now = () => realNow() + 120_000;
+ch.runDueJobs();
+Date.now = realNow;
+ok(inbound.length === nIn2 + 1 && /Scheduled job "Soon"/.test(inbound.at(-1).text) && inbound.at(-1).chatId === "chat-1", "a due job runs as a turn in its chat");
+await ch.reportJobs();
+ok(calls.filter(c => c.tool === "report_scheduled_jobs").at(-1).args.jobs.length === 0, "a one-time job is gone after it runs");
+// Side chat deleted: its session resets and its jobs pause.
+ch.onPromptStart(SIDE, "sess-S", "s");
+await ch.toolRequest("schedule", { title: "Side job", prompt: "x", every_minutes: 60 });
+ch.onPromptEnd(SIDE, "sess-S"); await sleep(10);
+await ch.applyChatEvent({ type: "chat.deleted", chat_id: SIDE });
+await ch.reportJobs();
+ok(calls.filter(c => c.tool === "report_scheduled_jobs").at(-1).args.jobs[0]?.paused === true, "deleting a side chat pauses its jobs");
+await msg({ id: "s-9", chat_id: SIDE, content: "still there?" });
+ok(inbound.at(-1).text !== "still there?", "a deleted side chat isn't answered");
+
+// ---- groups ---------------------------------------------------------------------------------------------------
+const G = "99999999-8888-4777-8666-555555555555";
+gr.setup({ userId: "agent-1", username: "qwenbot", name: "Qwen Code" });
+const gmsg = (o) => ch.onMessage({ chat_id: G, chat_kind: "group", user_id: "bob-1", sender: { user_id: "bob-1", name: "Bob", username: "bob" }, ...o }, sig);
+const nG = inbound.length;
+await gmsg({ id: "g-1", content: "anyone up for lunch?" });
+ok(inbound.length === nG, "not addressed: not a turn");
+await gmsg({ id: "g-2", content: "@qwenbot what's 2+2?" });
+const ge = inbound.at(-1);
+ok(inbound.length === nG + 1 && ge.chatId === G && ge.senderId === `group:${G}`, "addressed: a turn in the group's own conversation");
+ok(/lunch/.test(ge.text) && /\[Bob \(@bob\) in the group\]: @qwenbot what's 2\+2\?/.test(ge.text) && /Using tools is different/.test(ge.text), "background, who's asking, and the group rules");
+await gmsg({ id: "g-3", content: "Qwen Code, again" });
+ok(!/Using tools is different/.test(inbound.at(-1).text), "the rules are given once per conversation");
+await gmsg({ id: "g-4", content: "/clear" });
+ok(inbound.length === nG + 2, "someone else's /clear isn't addressed, so no turn");
+await gmsg({ id: "g-4b", content: "/clear @qwenbot" });
+ok(!inbound.at(-1).text.startsWith("/"), "someone else's command isn't run as one");
+// A turn for Bob: Qwen Code's approval request goes to the owner's card, not the group.
+calls.length = 0;
+ch.onPromptStart(G, "sess-G", "g-3");
+const gRun = ch.runs.get("sess-G");
+ok(gRun?.group?.userId === "bob-1" && gRun.group.fromOwner === false && !gRun.cardTimer, "the run is Bob's; no task card in groups");
+askReply = { decision: "pending", request_id: "req-7" };
+let gAnswer;
+res = await ch.presentPermissionRequest({ requestId: "gp1", sessionId: "sess-G", runId: "r", owner: {}, target: { chatId: G }, title: "Shell: rm -rf build", decisions,
+  onSettled: () => noop, respond: async k => { gAnswer = k; return true; } });
+const ask = calls.find(c => c.tool === "ask_owner");
+ok(ask?.args.tool === "other_tool", "no tool call seen: a generic name");
+ok(gr.toolName({ kind: "execute", title: "ls" }) === "shell" && gr.toolName({ kind: "other", title: "mcp__bluechatbox__bluechatbox_send" }) === "mcp__bluechatbox__bluechatbox_send" && gr.toolName({ kind: "fetch", title: "x" }) === "web_fetch", "tool names on the card");
+ok(res.kind === "presented" && ask?.args.chat_id === G && ask.args.requester_id === "bob-1" && /rm -rf build/.test(ask.args.summary) && ask.args.destructive === true && !ask.args.confirm, "owner asked on their card");
+ok(calls.some(c => c.tool === "send_message" && c.args.chat_id === G && /asked my owner/.test(c.args.content)) && !calls.some(c => c.args?.buttons && c.args.chat_id === G), "the group is told, without buttons");
+await ch.applyChatEvent({ type: "action.decided", request_id: "req-7", decision: "allowed" });
+await sleep(10);
+ok(gAnswer === "allow_once", "the owner's OK lets it run");
+askReply = { decision: "declined" }; gAnswer = undefined;
+await ch.presentPermissionRequest({ requestId: "gp2", sessionId: "sess-G", runId: "r", owner: {}, target: { chatId: G }, title: "Edit notes.md", decisions, onSettled: () => noop, respond: async k => { gAnswer = k; return true; } });
+ok(gAnswer === "deny", "declined: denied");
+// Each OK covers one call; a command that runs without one (Qwen Code didn't ask) stops the turn.
+ch.commands.set("clear", async () => true);
+ch.onToolCall(G, { sessionId: "sess-G", toolCallId: "t1", kind: "execute", title: "rm -rf build", status: "pending" });
+ok(!gRun.blocked, "announced, not yet running: fine");
+ch.onToolCall(G, { sessionId: "sess-G", toolCallId: "t1", kind: "execute", title: "rm -rf build", status: "in_progress" });
+ok(!gRun.blocked && gRun.okd === 0, "runs on the owner's OK, which is then used up");
+ch.onToolCall(G, { sessionId: "sess-G", toolCallId: "t1", kind: "execute", title: "rm -rf build", status: "completed" });
+ok(!gRun.blocked, "the same call finishing doesn't count twice");
+const gRunB = { ...gRun };
+// Bob's turn tries to read a file: stopped, conversation reset, Bob told.
+calls.length = 0; cancelled = undefined;
+ch.commands.set("clear", async (env) => { calls.push({ tool: "(clear)", args: env }); return true; });
+ch.onToolCall(G, { sessionId: "sess-G", kind: "read", title: "ReadFile ~/.ssh/id_rsa" });
+await sleep(20);
+ok(cancelled === "sess-G" && calls.some(c => c.tool === "(clear)" && c.args.chatId === G && c.args.senderId === `group:${G}`), "a read for someone else stops the turn and resets the group's conversation");
+ok(calls.some(c => c.tool === "send_message" && c.args.chat_id === G && /only look at files or search for my owner/.test(c.args.content) && c.args.reply_to === "g-3"), "Bob is told, in reply to his message");
+ch.onResponseChunk(G, "the key is", "sess-G", { segmentId: "gs" });
+await ch.onResponseComplete(G, "the key is…", "sess-G", { segmentId: "gs" });
+ok(!calls.some(c => c.tool === "send_message" && /the key is/.test(c.args.content ?? "")), "nothing from the stopped turn is posted");
+ch.onPromptEnd(G, "sess-G"); await sleep(10);
+ch.onPromptStart(G, "sess-G3", "g-3");
+calls.length = 0; cancelled = undefined;
+ch.onToolCall(G, { sessionId: "sess-G3", toolCallId: "t9", kind: "edit", title: "Edit notes.md", status: "in_progress" });
+await sleep(20);
+ok(cancelled === "sess-G3" && calls.some(c => c.tool === "send_message" && /without my owner's OK/.test(c.args.content)), "a change without the owner's OK stops the turn");
+ch.onPromptEnd(G, "sess-G3"); await sleep(10);
+// The owner in the group: their request is confirmed on their card.
+calls.length = 0;
+await gmsg({ id: "g-5", user_id: "owner-1", sender: { user_id: "owner-1", name: "Ann", username: "ann" }, content: "@qwenbot run the tests" });
+ok(/Ann \(@ann\), your owner, in the group/.test(inbound.at(-1).text), "the owner is named as the owner");
+ch.onPromptStart(G, "sess-G2", "g-5");
+askReply = { decision: "allowed" }; gAnswer = undefined;
+await ch.presentPermissionRequest({ requestId: "gp3", sessionId: "sess-G2", runId: "r", owner: {}, target: { chatId: G }, title: "Shell: npm test", decisions, onSettled: () => noop, respond: async k => { gAnswer = k; return true; } });
+ok(calls.find(c => c.tool === "ask_owner")?.args.confirm === true && gAnswer === "allow_once", "owner's own group request: confirmed on the card");
+ch.onToolCall(G, { sessionId: "sess-G2", kind: "read", title: "ReadFile package.json" });
+ok(!ch.runs.get("sess-G2").blocked, "the owner may have files read in a group");
+calls.length = 0;
+await ch.onResponseComplete(G, "All tests pass.", "sess-G2", { segmentId: "g2s" });
+ok(calls[0]?.args.reply_to === "g-5" && calls[0].args.chat_id === G, "a group reply quotes the message it answers");
+ch.onPromptEnd(G, "sess-G2"); await sleep(10);
+// A reply to the agent's own message counts as addressing it; reactions to its messages become background.
+const agentMsg = `m${nextId - 1}`;
+await gmsg({ id: "g-6", content: "thanks!", reply_to: agentMsg });
+ok(/thanks!/.test(inbound.at(-1).text), "a reply to the agent addresses it");
+await ch.noteReaction({ chat_id: G, message_id: agentMsg, emoji: "🎉", action: "added", user: { user_id: "bob-1", name: "Bob", username: "bob" } });
+await gmsg({ id: "g-7", content: "@qwenbot and?" });
+ok(/reacted 🎉 to your message/.test(inbound.at(-1).text), "group reaction reaches the agent as background");
+const nB = inbound.length;
+await gmsg({ id: "g-8", content: "@qwenbot hi", sender: { user_id: "bot-2", name: "OtherBot", is_agent: true }, user_id: "bot-2" });
+ok(inbound.length === nB, "other agents don't get turns");
+
+// ---- the owner's reactions --------------------------------------------------------------------------------
+await ch.noteReaction({ chat_id: "chat-1", message_id: "m3", emoji: "❤️", action: "added", user: { user_id: "owner-1" } });
+await msg({ id: "r-1", content: "next" });
+ok(/your owner reacted ❤️/.test(inbound.at(-1).text) && /next$/.test(inbound.at(-1).text), "the owner's reaction reaches the agent with the next message");
+await ch.noteReaction({ chat_id: "chat-1", message_id: "m3", emoji: "❤️", user: { user_id: "stranger" } });
+await msg({ id: "r-2", content: "again" });
+ok(inbound.at(-1).text === "again", "others' reactions in the owner's chat are ignored");
+
+// ---- voice notes --------------------------------------------------------------------------------------------
+delete process.env.OPENAI_API_KEY; delete process.env.GROQ_API_KEY;
+ok(!voice.voiceReady({}) && !voice.voiceReady({ transcription: "openai" }) && voice.voiceReady({ transcription: "groq", transcriptionApiKey: "k" }), "voice needs a service and a key");
+const wav = path.join(tmp, "v.m4a"); fs.writeFileSync(wav, Buffer.alloc(100));
+const realFetch = globalThis.fetch; let sentTo;
+globalThis.fetch = async (url, init) => { sentTo = { url, auth: init.headers.authorization, model: init.body.get("model") }; return new Response(JSON.stringify({ text: "remind me to call mum" })); };
+const heard = await voice.transcribe(wav, "audio/mp4", { transcription: "groq", transcriptionApiKey: "gk" });
+globalThis.fetch = realFetch;
+ok(heard === "remind me to call mum" && /groq\.com/.test(sentTo.url) && sentTo.auth === "Bearer gk" && sentTo.model === "whisper-large-v3-turbo", "transcribed with the owner's key");
 
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`${pass}/${pass + fail} passed`);

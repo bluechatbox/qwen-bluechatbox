@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { stateDir } from "./client.js";
 
-export type IpcRequest = { id: number; op: "send" | "send_file" | "choices" | "react" | "ping"; args?: any };
+export type IpcRequest = { id: number; op: "send" | "send_file" | "choices" | "react" | "new_chat" | "schedule" | "schedules" | "unschedule" | "ping"; args?: any };
 export type IpcHandler = (op: IpcRequest["op"], args: any) => Promise<string>;
 
 // Where the tools find the channel's folder when the channel's stateDir setting moved it.

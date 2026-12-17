@@ -33,6 +33,36 @@ const TOOLS = [
     description: "React with one emoji (like 👍 or ❤️) to your owner's latest BlueChatBox message, instead of or as well as replying.",
     inputSchema: { type: "object", properties: { emoji: { type: "string", description: "One emoji." } }, required: ["emoji"] },
   },
+  {
+    name: "bluechatbox_new_chat",
+    description: "Start a new chat with your owner in BlueChatBox for a separate topic (a side chat), with your first message in it. Depending on your owner's setting it starts right away or they first get Move / Stay here buttons. Use it only when a topic clearly deserves its own chat.",
+    inputSchema: { type: "object", properties: {
+      title: { type: "string", description: "2 to 4 words, e.g. \"Japan trip\"." },
+      first_message: { type: "string", description: "Your first message in the new chat." },
+      question: { type: "string", description: "Optional: how to ask your owner, if they have to approve it first." },
+    }, required: ["title", "first_message"] },
+  },
+  {
+    name: "bluechatbox_schedule",
+    description: "Schedule a job: a prompt you'll run on a schedule in this BlueChatBox chat, posting the result there (e.g. a morning news summary). Give exactly one of cron (5 fields, this computer's time zone), every_minutes, or at (one time, ISO 8601). Jobs run while the BlueChatBox channel is running and show in your owner's Scheduled list, where they can pause or delete them.",
+    inputSchema: { type: "object", properties: {
+      title: { type: "string", description: "What the job does, as your owner should see it." },
+      prompt: { type: "string", description: "What to do each time, written as an instruction to yourself." },
+      cron: { type: "string", description: "e.g. \"0 9 * * 1-5\" for 9:00 on weekdays." },
+      every_minutes: { type: "number", description: "At least 5." },
+      at: { type: "string", description: "One run, e.g. \"2026-12-18T09:00:00-08:00\"." },
+    }, required: ["title", "prompt"] },
+  },
+  {
+    name: "bluechatbox_schedules",
+    description: "List your scheduled BlueChatBox jobs with their ids.",
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "bluechatbox_unschedule",
+    description: "Delete one of your scheduled BlueChatBox jobs by its id.",
+    inputSchema: { type: "object", properties: { job_id: { type: "string" } }, required: ["job_id"] },
+  },
 ];
 
 async function direct(op: string, args: any): Promise<string> {
@@ -52,7 +82,8 @@ async function direct(op: string, args: any): Promise<string> {
 }
 
 async function call(name: string, args: any): Promise<string> {
-  const op = ({ bluechatbox_send: "send", bluechatbox_send_file: "send_file", bluechatbox_choices: "choices", bluechatbox_react: "react" } as Record<string, any>)[name];
+  const op = ({ bluechatbox_send: "send", bluechatbox_send_file: "send_file", bluechatbox_choices: "choices", bluechatbox_react: "react",
+    bluechatbox_new_chat: "new_chat", bluechatbox_schedule: "schedule", bluechatbox_schedules: "schedules", bluechatbox_unschedule: "unschedule" } as Record<string, any>)[name];
   if (!op) throw new Error(`Unknown tool ${name}`);
   if (op === "send_file" && args?.path) args = { ...args, cwd: process.cwd() };
   try { return await ask(op, args); }

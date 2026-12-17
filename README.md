@@ -25,7 +25,9 @@ A chat with your agent opens in BlueChatBox. Message it there while the channel 
 ## How it works
 Each message you send your agent in BlueChatBox goes to Qwen Code as a prompt, and the reply comes back to the app as it's written. If Qwen Code is busy, your message waits until the current reply is done. While the channel is stopped, messages wait and are answered the next time it starts.
 
-The channel uses Qwen Code's usual settings: your model and auth, and the folder in the channel's `cwd`. Set `approvalMode` on the channel to choose when Qwen Code asks before running a command or editing a file.
+Your main chat, each side chat and each group the agent is in has its own Qwen Code conversation. The channel uses Qwen Code's usual settings: your model and auth, and the folder in the channel's `cwd`.
+
+`approvalMode` on the channel decides what happens when Qwen Code wants to run a command or change a file for you: `"yolo"` (the default) goes ahead, `"default"` shows Allow and Reject buttons, `"plan"` keeps Qwen Code read-only. Either way the plugin runs Qwen Code in its asking mode, so that in groups your OK is asked for what others request.
 
 ## Features
 - **Replies as they're written**: one message that grows while the agent types.
@@ -36,10 +38,15 @@ The channel uses Qwen Code's usual settings: your model and auth, and the folder
 - **Typing and what it's doing**: "typing…" while the agent works, with the current step ("Running a command…", "Editing a file…").
 - **Replies to a message**: when you reply to an earlier message, the agent sees which one.
 - **Buttons and reactions**: when the agent asks a question with a few clear answers, they show as buttons you can tap. The agent can also react to your message with an emoji.
+- **Side chats**: start more chats with your agent from Chat Info → New Chat, each with its own conversation, title and Instructions. The agent can start one too when a topic deserves its own chat (you get Move / Stay here buttons, or it starts right away, depending on your setting). "Continue in new chat" carries the message over.
+- **Scheduled jobs**: ask your agent to do something on a schedule ("every weekday at 9, summarise the news"). Jobs show in Chat Info → Scheduled, where you can pause, resume (also into another chat) or delete them. They run while the channel runs.
+- **Group chats**: add your agent to a group. It answers when someone @mentions it, says its name or replies to it; everything else is background. Anyone can chat with it, but only you can make it act: when someone else asks it to run a command or change a file, you get a card to allow or decline it, and reading files or searching is only for you. Your own requests in a group are confirmed on your card too.
+- **Voice notes**: with `transcription` set (your own OpenAI or Groq key), voice notes reach the agent as text. Without it, the agent gets the audio file.
+- **Reactions to its messages**: when you react to a message, the agent sees it on its next turn.
 - **Chat commands** from Qwen Code: `/cancel` or `/stop` stops the current request, `/new` starts a fresh conversation.
 
 ## Agent tools
-The extension gives Qwen Code's agent four tools: `bluechatbox_send` (message your phone, for example when a job you started in the terminal finishes), `bluechatbox_send_file`, `bluechatbox_choices` (tap buttons under a reply) and `bluechatbox_react`. They work in every Qwen Code session on this computer. While the channel runs they go through it, so they work in encrypted chats too; without it, messages and files go straight to BlueChatBox unless the chat is encrypted. To turn the tools off, disable the `bluechatbox` MCP server in Qwen Code.
+The extension gives Qwen Code's agent these tools: `bluechatbox_send` (message your phone, for example when a job you started in the terminal finishes), `bluechatbox_send_file`, `bluechatbox_choices` (tap buttons under a reply), `bluechatbox_react`, `bluechatbox_new_chat` (start a side chat), and `bluechatbox_schedule`, `bluechatbox_schedules` and `bluechatbox_unschedule` for scheduled jobs. They work in every Qwen Code session on this computer. While the channel runs they go through it, so they work in encrypted chats too; without it, messages and files go straight to BlueChatBox unless the chat is encrypted. To turn the tools off, disable the `bluechatbox` MCP server in Qwen Code.
 
 ## Settings
 In `~/.qwen/settings.json`, under `channels.bluechatbox`:
@@ -48,12 +55,14 @@ In `~/.qwen/settings.json`, under `channels.bluechatbox`:
 |---|---|---|
 | `type` | | `"bluechatbox"` |
 | `cwd` | | The folder Qwen Code works in |
-| `approvalMode` | Qwen Code's default | When to ask before acting |
+| `approvalMode` | `"yolo"` | Your own requests: `"yolo"` goes ahead, `"default"` asks with buttons, `"plan"` is read-only |
 | `model` | Qwen Code's default | A model for this channel |
 | `instructions` | a short note that messages come from a phone | Added to each new conversation |
 | `streaming` | `true` | Show replies as they're written |
 | `showToolStatus` | `true` | Show the current step beside "typing…" |
-| `stateDir` | `~/.qwen/bluechatbox` | Where the sign-in and encryption keys are kept |
+| `transcription` | | `"openai"` or `"groq"`, to turn voice notes into text |
+| `transcriptionApiKey` | `OPENAI_API_KEY` or `GROQ_API_KEY` | The key for it (`"$MY_VAR"` reads an environment variable) |
+| `stateDir` | `~/.qwen/bluechatbox` | Where the sign-in, scheduled jobs and encryption keys are kept |
 
 ## Commands
 `node ~/.qwen/extensions/bluechatbox/dist/cli.js` followed by:
@@ -68,7 +77,7 @@ When you turn on end-to-end encryption for your agent's chat in BlueChatBox (Cha
 - **Only your apps decide which devices are in.** Your BlueChatBox apps start the encrypted chat and add or remove your devices. This plugin never starts one and never adds a device, so nothing the server lists can be let in from here.
 - **Only encrypted messages count.** While encryption is on, your agent acts only on messages it decrypted itself. An unencrypted message that shows up in the chat is skipped, and the agent says so once.
 - **Stop is encrypted too.** Stopping a task reaches your agent encrypted from your own device while encryption is on. This needs an up-to-date BlueChatBox app.
-- **Encrypted:** message text, photos and files, buttons and task cards.
+- **Encrypted:** message text, photos and files, buttons, task cards, side-chat titles and Instructions, and the Scheduled list. Group chats aren't end-to-end encrypted with agents.
 - **Not hidden from the server:** who talks to whom and when, and how big messages and files are.
 - **Your agent's AI provider still sees what your agent reads**, as with any channel: encryption protects the chat, not what Qwen Code sends to its model.
 - Encryption uses MLS (RFC 9420) through [mls-rs](https://github.com/awslabs/mls-rs), compiled to WebAssembly in [bluechatbox/bluechatbox-mls](https://github.com/bluechatbox/bluechatbox-mls). The `mls/` folder is that repository's automated release build; you can check it came from there by running, in the extension's folder, `gh attestation verify mls/bcb_mls_bg.wasm --repo bluechatbox/bluechatbox-mls`.
