@@ -758,8 +758,8 @@ export class BlueChatBoxChannel extends ChannelBase {
     const id = String(m.id ?? m.message_id ?? `${m.chat_id}:${m.seq}`);
     if (this.seen.has(id)) return; this.seen.add(id); if (this.seen.size > 2000) this.seen.clear();
     if (m.side_chat && sc.side.on && !sc.side.chats.has(m.chat_id)) await sc.refreshChats(c, signal);   // started since the last look
-    const group = gr.isGroup(m);
     const chatId = String(m.chat_id ?? "");
+    const group = gr.isGroup(m) && !this.isOwnerChat(chatId);   // a chat known here as the owner's is never a group, whatever the server says
     if (!group && !this.isOwnerChat(chatId)) return;                         // the owner's chats, and groups
     const sid = String(m.sender?.user_id ?? m.user_id ?? m.sender_id ?? "");
     if (!sid || !cr.ownerUserId) return;                                     // unknown sender or owner: never trust
