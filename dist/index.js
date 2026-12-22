@@ -29093,7 +29093,7 @@ import fs3 from "node:fs";
 import os2 from "node:os";
 import path3 from "node:path";
 var DEFAULT_BASE = "https://bluechatbox.com";
-var PLUGIN_VERSION = "0.4.4";
+var PLUGIN_VERSION = "0.4.5";
 var hooks = {};
 var dirOverride;
 function setStateDir(dir) {

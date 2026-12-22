@@ -4,7 +4,7 @@ import { createRequire as __bcbCreateRequire } from 'node:module'; const require
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-var PLUGIN_VERSION = "0.4.4";
+var PLUGIN_VERSION = "0.4.5";
 var hooks = {};
 var dirOverride;
 function setStateDir(dir) {
