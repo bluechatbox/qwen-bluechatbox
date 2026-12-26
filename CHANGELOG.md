@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.4.8
+- When you sign in on a new phone or browser, your agent sends its commands, side chat titles and scheduled jobs again, so that device can read them in an end-to-end encrypted chat.
+
 ## 0.4.7
 - Your agent's commands and skills can show in the BlueChatBox app when you type "/" (in app versions that have the list). In an end-to-end encrypted chat, the list is encrypted too.
 
