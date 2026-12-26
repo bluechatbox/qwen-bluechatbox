@@ -29097,7 +29097,7 @@ import fs3 from "node:fs";
 import os2 from "node:os";
 import path3 from "node:path";
 var DEFAULT_BASE = "https://bluechatbox.com";
-var PLUGIN_VERSION = "0.4.7";
+var PLUGIN_VERSION = "0.4.8";
 var hooks = {};
 var dirOverride;
 function setStateDir(dir) {
@@ -29813,7 +29813,7 @@ var E2e = class _E2e {
     }
     const size = d.members(g).length, before = this.groupSize.get(main);
     this.groupSize.set(main, size);
-    if (on && before !== void 0 && size > before) {
+    if ((on || st?.on) && before !== void 0 && size > before) {
       try {
         this.onDevicesAdded?.();
       } catch {
