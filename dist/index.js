@@ -140,8 +140,8 @@ function sanitizeDisplayText(text2, maxLen) {
   const cleaned = text2.replace(PROMPT_UNSAFE_INVISIBLES, " ").replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, " ");
   return maxLen === void 0 ? cleaned : truncateCodePoints(cleaned, maxLen);
 }
-function sanitizePromptPath(path10) {
-  const cleaned = path10.replace(PATH_UNSAFE_INVISIBLES, " ").replace(/[\u0000-\u001f\u007f]/g, " ");
+function sanitizePromptPath(path11) {
+  const cleaned = path11.replace(PATH_UNSAFE_INVISIBLES, " ").replace(/[\u0000-\u001f\u007f]/g, " ");
   return truncateCodePoints(cleaned, 1024);
 }
 function sanitizeLogText(text2, maxLen) {
@@ -262,10 +262,10 @@ function channelEventFilePrefix(channelName) {
 function channelEventFilePath(channelName, cwd) {
   return join2(channelEventScopeDir(cwd), `${channelEventFilePrefix(channelName)}${EVENT_FILE_SUFFIX}`);
 }
-function rotateIfNeeded(path10) {
+function rotateIfNeeded(path11) {
   let size;
   try {
-    size = statSync(path10).size;
+    size = statSync(path11).size;
   } catch (err) {
     if (err.code === "ENOENT")
       return;
@@ -273,14 +273,14 @@ function rotateIfNeeded(path10) {
   }
   if (size < CHANNEL_EVENT_MAX_FILE_BYTES)
     return;
-  const rotated = `${path10}.1`;
+  const rotated = `${path11}.1`;
   try {
     unlinkSync(rotated);
   } catch (err) {
     if (err.code !== "ENOENT")
       throw err;
   }
-  renameSync(path10, rotated);
+  renameSync(path11, rotated);
 }
 function appendChannelEvent(channelName, cwd, input2) {
   try {
@@ -291,14 +291,14 @@ function appendChannelEvent(channelName, cwd, input2) {
     });
     if (!record2)
       return;
-    const path10 = channelEventFilePath(channelName, cwd);
-    mkdirSync(dirname(path10), { recursive: true, mode: 448 });
+    const path11 = channelEventFilePath(channelName, cwd);
+    mkdirSync(dirname(path11), { recursive: true, mode: 448 });
     try {
-      chmodSync(dirname(path10), 448);
+      chmodSync(dirname(path11), 448);
     } catch {
     }
-    rotateIfNeeded(path10);
-    appendFileSync(path10, `${JSON.stringify(record2)}
+    rotateIfNeeded(path11);
+    appendFileSync(path11, `${JSON.stringify(record2)}
 `, {
       encoding: "utf-8",
       mode: 384
@@ -686,12 +686,12 @@ var GroupHistoryStore = class {
     }
     const records = [];
     let hadInvalidRecords = false;
-    for (const line of data.split("\n")) {
-      if (line.trim().length === 0) {
+    for (const line2 of data.split("\n")) {
+      if (line2.trim().length === 0) {
         continue;
       }
       try {
-        const parsed = JSON.parse(line);
+        const parsed = JSON.parse(line2);
         if (isGroupHistoryRecord(parsed)) {
           records.push(parsed);
         } else {
@@ -780,9 +780,9 @@ function isRecord2(value) {
 function isErrnoCode(err, code) {
   return err instanceof Error && "code" in err && err.code === code;
 }
-function chmodPrivate(path10, mode) {
+function chmodPrivate(path11, mode) {
   try {
-    chmodSync2(path10, mode);
+    chmodSync2(path11, mode);
   } catch {
   }
 }
@@ -9356,10 +9356,10 @@ function mergeDefs(...defs) {
 function cloneDef(schema) {
   return mergeDefs(schema._zod.def);
 }
-function getElementAtPath(obj, path10) {
-  if (!path10)
+function getElementAtPath(obj, path11) {
+  if (!path11)
     return obj;
-  return path10.reduce((acc, key) => acc?.[key], obj);
+  return path11.reduce((acc, key) => acc?.[key], obj);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -9699,11 +9699,11 @@ function explicitlyAborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path10, issues) {
+function prefixIssues(path11, issues) {
   return issues.map((iss) => {
     var _a3;
     (_a3 = iss).path ?? (_a3.path = []);
-    iss.path.unshift(path10);
+    iss.path.unshift(path11);
     return iss;
   });
 }
@@ -10165,16 +10165,16 @@ function flattenError(error62, mapper = (issue2) => issue2.message) {
 }
 function formatError(error62, mapper = (issue2) => issue2.message) {
   const fieldErrors = { _errors: [] };
-  const processError = (error63, path10 = []) => {
+  const processError = (error63, path11 = []) => {
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path10, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path11, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path10, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path11, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path10, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path11, ...issue2.path]);
       } else {
-        const fullpath = [...path10, ...issue2.path];
+        const fullpath = [...path11, ...issue2.path];
         if (fullpath.length === 0) {
           fieldErrors._errors.push(mapper(issue2));
         } else {
@@ -10213,17 +10213,17 @@ function formatError(error62, mapper = (issue2) => issue2.message) {
 }
 function treeifyError(error62, mapper = (issue2) => issue2.message) {
   const result = { errors: [] };
-  const processError = (error63, path10 = []) => {
+  const processError = (error63, path11 = []) => {
     var _a3;
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path10, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path11, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path10, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path11, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path10, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path11, ...issue2.path]);
       } else {
-        const fullpath = [...path10, ...issue2.path];
+        const fullpath = [...path11, ...issue2.path];
         if (fullpath.length === 0) {
           result.errors.push(mapper(issue2));
           continue;
@@ -10262,8 +10262,8 @@ function treeifyError(error62, mapper = (issue2) => issue2.message) {
 }
 function toDotPath(_path) {
   const segs = [];
-  const path10 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
-  for (const seg of path10) {
+  const path11 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
+  for (const seg of path11) {
     if (typeof seg === "number")
       segs.push(`[${seg}]`);
     else if (typeof seg === "symbol")
@@ -11124,8 +11124,8 @@ var Doc = class {
     const lines = content.split("\n").filter((x) => x);
     const minIndent = Math.min(...lines.map((x) => x.length - x.trimStart().length));
     const dedented = lines.map((x) => x.slice(minIndent)).map((x) => " ".repeat(this.indent * 2) + x);
-    for (const line of dedented) {
-      this.content.push(line);
+    for (const line2 of dedented) {
+      this.content.push(line2);
     }
   }
   compile() {
@@ -27401,13 +27401,13 @@ function resolveRef(ref, ctx) {
   if (!ref.startsWith("#")) {
     throw new Error("External $ref is not supported, only local refs (#/...) are allowed");
   }
-  const path10 = ref.slice(1).split("/").filter(Boolean);
-  if (path10.length === 0) {
+  const path11 = ref.slice(1).split("/").filter(Boolean);
+  if (path11.length === 0) {
     return ctx.rootSchema;
   }
   const defsKey = ctx.version === "draft-2020-12" ? "$defs" : "definitions";
-  if (path10[0] === defsKey) {
-    const key = path10[1] === void 0 ? void 0 : decodeJSONPointerSegment(path10[1]);
+  if (path11[0] === defsKey) {
+    const key = path11[1] === void 0 ? void 0 : decodeJSONPointerSegment(path11[1]);
     if (!key || !ctx.defs[key]) {
       throw new Error(`Reference not found: ${ref}`);
     }
@@ -29088,12 +29088,16 @@ var BACKGROUND_OUTPUT_RETRY_MS = 30 * 1e3;
 // node_modules/@qwen-code/channel-base/dist/managed-channel.js
 var ENVELOPE_BYTE_LIMIT = 64 * 1024;
 
+// src/channel.ts
+import fs10 from "node:fs";
+import path10 from "node:path";
+
 // src/client.ts
 import fs3 from "node:fs";
 import os2 from "node:os";
 import path3 from "node:path";
 var DEFAULT_BASE = "https://bluechatbox.com";
-var PLUGIN_VERSION = "0.4.6";
+var PLUGIN_VERSION = "0.4.7";
 var hooks = {};
 var dirOverride;
 function setStateDir(dir) {
@@ -29459,7 +29463,7 @@ async function guardedGet(url2, limit, opts) {
     }
   }
 }
-var SENDS = /* @__PURE__ */ new Set(["send_message", "create_poll", "send_file", "edit_message", "new_chat", "set_chat_title", "report_scheduled_jobs"]);
+var SENDS = /* @__PURE__ */ new Set(["send_message", "create_poll", "send_file", "edit_message", "new_chat", "set_chat_title", "report_scheduled_jobs", "report_commands"]);
 function writeSecret(p, data) {
   fs4.mkdirSync(path4.dirname(p), { recursive: true, mode: 448 });
   const tmp = `${p}.${process.pid}.tmp`;
@@ -30537,6 +30541,10 @@ ${token}` : token;
     }
     return c.callRaw("report_scheduled_jobs", { ...args, jobs: jobs2 }, signal);
   }
+  /** The whole command list as one encrypted object: names of skills can say something about a person. */
+  async commandsEncrypted(c, args, signal) {
+    return c.callRaw("report_commands", { commands: [], e2e: await this.encTitle({ field: "commands", commands: args.commands ?? [] }) }, signal);
+  }
   /** Plain first; while the pair is encrypted (or the server says so), the encrypted form. */
   async titled(c, tool, args, enc2, signal) {
     if (await this.pairOnForSend()) return enc2();
@@ -30725,6 +30733,7 @@ ${token}` : token;
       const { title, ...rest } = args;
       return this.titled(c, tool, args, async () => c.callRaw(tool, { ...rest, title_e2e: await this.encTitle({ title: String(title ?? "") }, String(args.chat_id)) }, signal), signal);
     }
+    if (tool === "report_commands") return this.titled(c, tool, args, () => this.commandsEncrypted(c, args, signal), signal);
     if (tool === "report_scheduled_jobs") return this.titled(c, tool, args, () => this.jobsEncrypted(c, args, signal), signal);
     if (tool === "search_messages") {
       const chat = String(args?.chat_id ?? this.creds.ownerChatId ?? "");
@@ -30744,6 +30753,60 @@ ${token}` : token;
       return r;
     }
     return c.callRaw(tool, args, signal);
+  }
+};
+
+// src/commands.ts
+var AT_ONCE = /* @__PURE__ */ new Set(["new", "status", "stop", "compact", "compress", "help", "usage", "who"]);
+var line = (t, n) => {
+  const s = String(t ?? "").replace(/\s+/g, " ").trim();
+  return s.length <= n ? s : s.slice(0, n - 1).trimEnd() + "\u2026";
+};
+function arrange(rows, first, hidden = []) {
+  const out = [], seen = new Set(hidden);
+  for (const r of rows) {
+    const name = String(r.name ?? "").replace(/^\//, "").toLowerCase();
+    if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(name) || seen.has(name)) continue;
+    seen.add(name);
+    out.push({ name, description: line(r.description, 120), takes_text: !!r.takes_text && (r.group === "skill" || !AT_ONCE.has(name)), group: r.group === "skill" ? "skill" : "command" });
+  }
+  const rank = (c) => first.includes(c.name) ? first.indexOf(c.name) : first.length;
+  const commands = out.filter((c) => c.group === "command").map((c, i) => ({ c, i })).sort((a, b) => rank(a.c) - rank(b.c) || a.i - b.i).map((x) => x.c);
+  return [...commands, ...out.filter((c) => c.group === "skill").sort((a, b) => a.name < b.name ? -1 : 1)].slice(0, 150);
+}
+var Reporter = class {
+  on = false;
+  dirty = true;
+  sig;
+  waitUntil = 0;
+  busy = false;
+  features(who) {
+    this.on = !!who?.features?.command_list;
+    if (!this.on) this.waitUntil = Date.now() + 36e5;
+  }
+  async tick(c, collect) {
+    if (this.busy || Date.now() < this.waitUntil) return;
+    this.busy = true;
+    try {
+      if (!this.on) {
+        this.features(await c.call("whoami", {}));
+        if (!this.on) return;
+      }
+      const commands = collect(), sig = JSON.stringify(commands);
+      if (!commands || !this.dirty && sig === this.sig || !commands.length && this.sig === void 0) return;
+      this.dirty = false;
+      try {
+        await c.call("report_commands", { commands });
+        this.sig = sig;
+      } catch {
+        this.dirty = true;
+        this.waitUntil = Date.now() + 6e5;
+      }
+    } catch {
+      this.waitUntil = Date.now() + 6e5;
+    } finally {
+      this.busy = false;
+    }
   }
 };
 
@@ -30794,9 +30857,9 @@ function addressed(m, text2) {
   const replyTo = String(m?.reply_to ?? m?.reply_to_id ?? "");
   return !!replyTo && sentHere(String(m.chat_id), replyTo);
 }
-function noteBackground(chatId, line) {
+function noteBackground(chatId, line2) {
   const l = state.background.get(chatId) ?? [];
-  l.push(line.slice(0, 1100));
+  l.push(line2.slice(0, 1100));
   if (l.length > 30) l.splice(0, l.length - 30);
   state.background.set(chatId, l);
 }
@@ -31072,11 +31135,11 @@ function serve(handler) {
       }
       let i;
       while ((i = buf.indexOf("\n")) >= 0) {
-        const line = buf.slice(0, i);
+        const line2 = buf.slice(0, i);
         buf = buf.slice(i + 1);
         let req2;
         try {
-          req2 = JSON.parse(line);
+          req2 = JSON.parse(line2);
         } catch {
           continue;
         }
@@ -31350,13 +31413,13 @@ function splitText(text2, max = MAX_MSG) {
 }
 function bcbBullets(text2) {
   let inCode = false;
-  return text2.split("\n").map((line) => {
-    if (/^\s*```/.test(line)) {
+  return text2.split("\n").map((line2) => {
+    if (/^\s*```/.test(line2)) {
       inCode = !inCode;
-      return line;
+      return line2;
     }
-    if (inCode) return line;
-    return line.replace(/^(\s*)[-*] (?=\S)/, "$1\u2022 ");
+    if (inCode) return line2;
+    return line2.replace(/^(\s*)[-*] (?=\S)/, "$1\u2022 ");
   }).join("\n");
 }
 function toolStatus(name) {
@@ -31641,6 +31704,14 @@ var Typing = class {
     return this.set(false);
   }
 };
+var OWN_COMMANDS = [
+  { name: "new", description: "Start a new conversation in this chat" },
+  { name: "status", description: "Show this chat's session" },
+  { name: "btw", description: "Ask a side question without interrupting the current task", takes_text: true },
+  { name: "help", description: "Show what you can send" },
+  { name: "who", description: "Show the current session and workspace" },
+  { name: "loop", description: "Repeat a task on a schedule", takes_text: true }
+];
 var BlueChatBoxChannel = class extends ChannelBase {
   cfg;
   creds = null;
@@ -31680,6 +31751,12 @@ var BlueChatBoxChannel = class extends ChannelBase {
   quiet = /* @__PURE__ */ new Set();
   // chats whose base-class notices are muted (a quiet reset)
   tasksOn = false;
+  reporter = new Reporter();
+  // the list behind "/" in the apps
+  heardFrom;
+  // the bridge whose updates we follow
+  agentCommands;
+  // what Qwen Code last said it takes
   jobsDirty = true;
   jobsSig = "";
   jobsSentAt = 0;
@@ -31770,6 +31847,8 @@ var BlueChatBoxChannel = class extends ChannelBase {
     this.tasksOn = !!who?.features?.long_tasks;
     side.mainChatId = cr.ownerChatId;
     side.on = !!who?.features?.side_chats;
+    this.reporter.features(who);
+    this.listenForCommands();
     setup({ userId: who?.user_id, username: who?.username, name: who?.name ?? cr.agentName });
     log(`connected as "${who?.name ?? cr.agentName}" (owner ${cr.ownerName ?? cr.ownerUserId})${voiceReady(this.cfg) ? `; voice notes through ${this.cfg.transcription}` : ""}`);
     try {
@@ -32877,6 +32956,8 @@ ${m.your_person_instructions}]
           }
         }
         for (const r of this.runs.values()) if (r.card && !r.state) await this.editCard(r, "running", true);
+        this.reporter.dirty = true;
+        void this.reportCommands();
         await e.resyncDone(String(it.chat_id), it.since ? String(it.since) : void 0);
         this.resynced.add(key);
       }
@@ -32902,6 +32983,54 @@ ${m.your_person_instructions}]
       this.jobsDirty = true;
       log(`couldn't report scheduled jobs: ${excerpt(String(e?.message ?? e), 120)}`);
     }
+  }
+  // ---- The list behind "/" -----------------------------------------------------------------------------------
+  // This channel's own commands, then Qwen Code's. Qwen Code names its commands only once a conversation has started,
+  // so the last list is kept for after a restart.
+  commandsFile() {
+    return path10.join(stateDir(), "agent-commands.json");
+  }
+  listenForCommands() {
+    const bridge = this.bridge;
+    if (!bridge?.on || bridge === this.heardFrom) return;
+    this.heardFrom = bridge;
+    const keep = (list, skills) => {
+      const named = new Set(Array.isArray(skills) ? skills.map(String) : []);
+      this.agentCommands = list.map((c) => ({
+        name: String(c?.name ?? ""),
+        description: String(c?.description ?? ""),
+        takes_text: !!String(c?.input?.hint || c?._meta?.argumentHint || "").trim(),
+        skill: c?._meta?.isSkill === true || named.has(String(c?.name))
+      }));
+      try {
+        fs10.writeFileSync(this.commandsFile(), JSON.stringify(this.agentCommands), { mode: 384 });
+      } catch {
+      }
+    };
+    bridge.on("sessionUpdate", (p) => {
+      const u = p?.update;
+      if (u?.sessionUpdate === "available_commands_update" && Array.isArray(u.availableCommands)) keep(u.availableCommands, u._meta?.availableSkills);
+    });
+    if (Array.isArray(bridge.availableCommands) && bridge.availableCommands.length) keep(bridge.availableCommands, void 0);
+  }
+  commandList() {
+    if (!this.agentCommands) {
+      try {
+        this.agentCommands = JSON.parse(fs10.readFileSync(this.commandsFile(), "utf8"));
+      } catch {
+      }
+    }
+    const agent = Array.isArray(this.agentCommands) ? this.agentCommands : [], known = this.commands, bridge = this.bridge;
+    const own2 = OWN_COMMANDS.filter((c) => (!known || known.has(c.name)) && (c.name !== "btw" || bridge?.btw) && (c.name !== "loop" || this.loopController));
+    return arrange(
+      [...own2, ...agent.map((c) => ({ name: c.name, description: c.description, takes_text: c.takes_text || c.skill, group: c.skill ? "skill" : "command" }))],
+      ["new", "status", "model", "compress", "btw", "help"],
+      ["clear", "reset", "approve", "approve-always", "deny"]
+    );
+  }
+  async reportCommands() {
+    this.listenForCommands();
+    if (this.client && this.creds) await this.reporter.tick(this.client, () => this.commandList());
   }
   runDueJobs() {
     const cr = this.creds;
@@ -32940,9 +33069,11 @@ ${j2.prompt}`;
       e.isPairChat = (id) => this.isOwnerChat(id);
       e.onChange = () => {
         this.jobsDirty = true;
+        this.reporter.dirty = true;
       };
       e.onDevicesAdded = () => {
         this.jobsDirty = true;
+        this.reporter.dirty = true;
         void this.resendTitles();
       };
       e.onReady = () => {
@@ -32969,6 +33100,7 @@ ${j2.prompt}`;
       if (signal.aborted) return;
       this.runDueJobs();
       void this.reportJobs();
+      void this.reportCommands();
       if (!side.on && ++tick % 45 === 0) void client.call("whoami").then((w) => {
         if (w?.features?.side_chats) {
           side.on = true;
@@ -32978,6 +33110,7 @@ ${j2.prompt}`;
       });
     }, 2e4));
     void this.reportJobs(true);
+    void this.reportCommands();
     const after = { ...cr.cursors ?? {} };
     if (!Object.keys(after).length) {
       try {
