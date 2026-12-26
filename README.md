@@ -32,6 +32,7 @@ Your main chat, each side chat and each group the agent is in has its own Qwen C
 ## Features
 - **Replies as they're written**: one message that grows while the agent types.
 - **Long tasks**: a reply that takes more than about 20 seconds gets a task card with the current step and a Stop button. Stop cancels the agent's run.
+- **Commands and skills**: type "/" in the chat to pick one of your agent's commands or skills (in app versions that have the list).
 - **Approvals as buttons**: when Qwen Code wants to run a command or edit a file, the request shows in the chat with Allow and Reject buttons.
 - **Questions as buttons**: when Qwen Code asks you to pick an option, the options show as buttons. Tap one or type your own answer.
 - **Photos and files** both ways. What you send is saved under `~/.qwen/bluechatbox/inbox/` and passed to the agent (models that read images get the picture). One message can hold up to 20 files and 100 MB. The agent can send you files up to 10 MB.

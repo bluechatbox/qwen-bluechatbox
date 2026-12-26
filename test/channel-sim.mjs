@@ -504,6 +504,20 @@ ok(ch.inflight()["z-1"]?.tries === 1, "a new message is tracked until its turn e
   const said = calls.filter(c => c.tool === "send_message").map(c => c.args).slice(n0).filter(x => /couldn't open/.test(x.content));
   ok(said.length === 1 && said[0].content.split("could not be downloaded").length === 21 && /5 more files/.test(said[0].content), "25 files in one message: the first 20 are tried, and the person is told about the rest"); }
 
+// the list behind "/"
+{ let tell; ch.bridge = { on: (ev, f) => { if (ev === "sessionUpdate") tell = f; }, btw: async () => ({}) }; ch.listenForCommands();
+  const got = () => calls.filter(c => c.tool === "report_commands").map(c => c.args.commands);
+  ch.reporter.features({ features: {} }); await ch.reportCommands();
+  ok(got().length === 0, "BlueChatBox doesn't take command lists yet: nothing is sent");
+  tell({ update: { sessionUpdate: "available_commands_update", availableCommands: [{ name: "compress", description: "Compress the context", input: null }, { name: "model", description: "Switch model", input: { hint: "[name]" } }, { name: "review-pr", description: "Review a pull request" }], _meta: { availableSkills: ["review-pr"] } } });
+  ch.reporter.features({ features: { command_list: true } }); ch.reporter.waitUntil = 0;
+  await ch.reportCommands(); await ch.reportCommands();
+  const l = got().at(-1) ?? [], names = l.map(c => c.name);
+  ok(got().length === 1 && names.slice(0, 6).join() === "new,status,model,compress,btw,help" && !names.includes("approve") && !names.includes("clear"), "its commands and Qwen Code's are reported once, everyday ones first");
+  ok(l.at(-1).name === "review-pr" && l.at(-1).group === "skill" && l.find(c => c.name === "model").takes_text && !l.find(c => c.name === "compress").takes_text, "...then the skills");
+  ch.agentCommands = undefined;
+  ok(ch.commandList().length === l.length, "after a restart the last list is still known"); }
+
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`${pass}/${pass + fail} passed`);
 process.exit(fail ? 1 : 0);

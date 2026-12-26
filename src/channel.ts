@@ -10,9 +10,12 @@ import type {
   ChannelPermissionRequestContext, ChannelTaskLifecycleEvent, ChannelUserInputRequestContext, Envelope,
   ToolCallEvent, UserInputPresentationResult,
 } from "@qwen-code/channel-base";
+import fs from "node:fs";
+import path from "node:path";
 import type { Server } from "node:net";
 import { BcbClient, loadCreds, messageIdOf, PLUGIN_VERSION, saveCreds, setStateDir, stateDir, type Creds } from "./client.js";
 import { E2e } from "./e2e.js";
+import * as cl from "./commands.js";
 import * as gr from "./groups.js";
 import * as jb from "./jobs.js";
 import { serve, writeStatePointer } from "./local-ipc.js";
@@ -73,6 +76,17 @@ type Run = { id: string; sessionId: string; chat: string; title: string; started
   started_calls?: Set<string>;
   lastCall?: { kind: string; title: string } };   // the tool call Qwen Code is about to ask about
 
+type AgentCommands = { commands: { name: string; description: string; input: boolean }[]; skills: string[] };
+// The channel's own commands worth listing (ChannelBase handles them).
+const OWN_COMMANDS: cl.Row[] = [
+  { name: "new", description: "Start a new conversation in this chat" },
+  { name: "status", description: "Show this chat's session" },
+  { name: "btw", description: "Ask a side question without interrupting the current task", takes_text: true },
+  { name: "help", description: "Show what you can send" },
+  { name: "who", description: "Show the current session and workspace" },
+  { name: "loop", description: "Repeat a task on a schedule", takes_text: true },
+];
+
 export class BlueChatBoxChannel extends ChannelBase {
   private cfg: BlueChatBoxConfig;
   private creds: Creds | null = null;
@@ -99,6 +113,8 @@ export class BlueChatBoxChannel extends ChannelBase {
   private checkedDesc = new Map<string, string>();     // side chat -> Instructions verified from a chat event
   private quiet = new Set<string>();                    // chats whose base-class notices are muted (a quiet reset)
   private tasksOn = false;
+  private reporter = new cl.Reporter();                 // the list behind "/" in the apps
+  private agentCommands?: AgentCommands;                // what Qwen Code last said it takes
   private jobsDirty = true;
   private jobsSig = "";
   private jobsSentAt = 0;
@@ -167,6 +183,8 @@ export class BlueChatBoxChannel extends ChannelBase {
     this.tasksOn = !!who?.features?.long_tasks;
     sc.side.mainChatId = cr.ownerChatId!;
     sc.side.on = !!who?.features?.side_chats;
+    this.reporter.features(who);
+    this.listenForCommands();
     gr.setup({ userId: who?.user_id, username: who?.username, name: who?.name ?? cr.agentName });
     log(`connected as "${who?.name ?? cr.agentName}" (owner ${cr.ownerName ?? cr.ownerUserId})${voiceReady(this.cfg) ? `; voice notes through ${this.cfg.transcription}` : ""}`);
     // Qwen Code's session router takes the approval mode from the channel's settings; this plugin needs
@@ -1037,6 +1055,7 @@ export class BlueChatBoxChannel extends ChannelBase {
           }
         }
         for (const r of this.runs.values()) if (r.card && !r.state) await this.editCard(r, "running", true);
+        this.reporter.dirty = true; void this.reportCommands();
         await e.resyncDone(String(it.chat_id), it.since ? String(it.since) : undefined);
         this.resynced.add(key);
       }
@@ -1055,6 +1074,31 @@ export class BlueChatBoxChannel extends ChannelBase {
     try { await this.client.call("report_scheduled_jobs", { jobs: list }); this.jobsSig = sig; this.jobsSentAt = Date.now(); }
     catch (e: any) { this.jobsDirty = true; log(`couldn't report scheduled jobs: ${excerpt(String(e?.message ?? e), 120)}`); }
   }
+  // ---- The list behind "/" -----------------------------------------------------------------------------------
+  // This channel's own commands, then Qwen Code's. Qwen Code names its commands only once a conversation has started,
+  // so the last list is kept for after a restart.
+  private commandsFile() { return path.join(stateDir(), "agent-commands.json"); }
+  private listenForCommands() {
+    const bridge = this.bridge as any;
+    bridge?.on?.("sessionUpdate", (p: any) => {
+      const u = p?.update;
+      if (u?.sessionUpdate !== "available_commands_update" || !Array.isArray(u.availableCommands)) return;
+      this.agentCommands = {
+        commands: u.availableCommands.map((c: any) => ({ name: String(c?.name ?? ""), description: String(c?.description ?? ""), input: !!c?.input })),
+        skills: Array.isArray(u._meta?.availableSkills) ? u._meta.availableSkills.map(String) : [],
+      };
+      try { fs.writeFileSync(this.commandsFile(), JSON.stringify(this.agentCommands), { mode: 0o600 }); } catch {}
+    });
+  }
+  private commandList() {
+    if (!this.agentCommands) { try { this.agentCommands = JSON.parse(fs.readFileSync(this.commandsFile(), "utf8")); } catch {} }
+    const a = this.agentCommands, known = (this as any).commands as Map<string, unknown> | undefined, bridge = this.bridge as any;
+    const own = OWN_COMMANDS.filter(c => (!known || known.has(c.name)) && (c.name !== "btw" || bridge?.btw) && (c.name !== "loop" || (this as any).loopController));
+    const skills = new Set(a?.skills ?? []);
+    return cl.arrange([...own, ...(a?.commands ?? []).map(c => ({ name: c.name, description: c.description, takes_text: c.input || skills.has(c.name), group: skills.has(c.name) ? "skill" as const : "command" as const }))],
+      ["new", "status", "model", "compress", "btw", "help"], ["clear", "reset", "approve", "approve-always", "deny"]);
+  }
+  private async reportCommands() { if (this.client && this.creds) await this.reporter.tick(this.client, () => this.commandList()); }
   private runDueJobs() {
     const cr = this.creds;
     if (!cr) return;
@@ -1085,8 +1129,8 @@ export class BlueChatBoxChannel extends ChannelBase {
       const e = new E2e(client, cr, { info: () => {}, warn: (t: string) => log(t) } as any);
       this.e2e = e;
       e.isPairChat = (id: string) => this.isOwnerChat(id);
-      e.onChange = () => { this.jobsDirty = true; };
-      e.onDevicesAdded = () => { this.jobsDirty = true; void this.resendTitles(); };
+      e.onChange = () => { this.jobsDirty = true; this.reporter.dirty = true; };
+      e.onDevicesAdded = () => { this.jobsDirty = true; this.reporter.dirty = true; void this.resendTitles(); };
       e.onReady = () => { void sc.refreshChats(client).catch(() => {}); void this.resync(); };
       await e.start(signal);
       void this.resync();
@@ -1101,9 +1145,11 @@ export class BlueChatBoxChannel extends ChannelBase {
       if (signal.aborted) return;
       this.runDueJobs();
       void this.reportJobs();
+      void this.reportCommands();
       if (!sc.side.on && ++tick % 45 === 0) void client.call("whoami").then((w: any) => { if (w?.features?.side_chats) { sc.side.on = true; void sc.refreshChats(client); } }).catch(() => {});
     }, 20_000));
     void this.reportJobs(true);
+    void this.reportCommands();
 
     const after: Record<string, number> = { ...(cr.cursors ?? {}) };
     if (!Object.keys(after).length) {

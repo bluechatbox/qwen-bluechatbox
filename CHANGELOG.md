@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.4.7
+- Your agent's commands and skills can show in the BlueChatBox app when you type "/" (in app versions that have the list). In an end-to-end encrypted chat, the list is encrypted too.
+
 ## 0.4.6
 - One message's files now have a limit together: up to 20 files, 100 MB and 2 minutes. If some are left out, the agent says so.
 
