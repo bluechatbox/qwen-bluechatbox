@@ -76,7 +76,7 @@ type Run = { id: string; sessionId: string; chat: string; title: string; started
   started_calls?: Set<string>;
   lastCall?: { kind: string; title: string } };   // the tool call Qwen Code is about to ask about
 
-type AgentCommands = { commands: { name: string; description: string; input: boolean }[]; skills: string[] };
+type AgentCommands = { name: string; description: string; takes_text: boolean; skill: boolean }[];
 // The channel's own commands worth listing (ChannelBase handles them).
 const OWN_COMMANDS: cl.Row[] = [
   { name: "new", description: "Start a new conversation in this chat" },
@@ -114,6 +114,7 @@ export class BlueChatBoxChannel extends ChannelBase {
   private quiet = new Set<string>();                    // chats whose base-class notices are muted (a quiet reset)
   private tasksOn = false;
   private reporter = new cl.Reporter();                 // the list behind "/" in the apps
+  private heardFrom?: unknown;                          // the bridge whose updates we follow
   private agentCommands?: AgentCommands;                // what Qwen Code last said it takes
   private jobsDirty = true;
   private jobsSig = "";
@@ -1080,25 +1081,30 @@ export class BlueChatBoxChannel extends ChannelBase {
   private commandsFile() { return path.join(stateDir(), "agent-commands.json"); }
   private listenForCommands() {
     const bridge = this.bridge as any;
-    bridge?.on?.("sessionUpdate", (p: any) => {
-      const u = p?.update;
-      if (u?.sessionUpdate !== "available_commands_update" || !Array.isArray(u.availableCommands)) return;
-      this.agentCommands = {
-        commands: u.availableCommands.map((c: any) => ({ name: String(c?.name ?? ""), description: String(c?.description ?? ""), input: !!c?.input })),
-        skills: Array.isArray(u._meta?.availableSkills) ? u._meta.availableSkills.map(String) : [],
-      };
+    if (!bridge?.on || bridge === this.heardFrom) return;   // Qwen Code can start again behind a new bridge
+    this.heardFrom = bridge;
+    const keep = (list: any[], skills: unknown) => {
+      const named = new Set(Array.isArray(skills) ? skills.map(String) : []);
+      this.agentCommands = list.map((c: any) => ({
+        name: String(c?.name ?? ""), description: String(c?.description ?? ""),
+        takes_text: !!String(c?.input?.hint || c?._meta?.argumentHint || "").trim(), skill: c?._meta?.isSkill === true || named.has(String(c?.name)),
+      }));
       try { fs.writeFileSync(this.commandsFile(), JSON.stringify(this.agentCommands), { mode: 0o600 }); } catch {}
+    };
+    bridge.on("sessionUpdate", (p: any) => {
+      const u = p?.update;
+      if (u?.sessionUpdate === "available_commands_update" && Array.isArray(u.availableCommands)) keep(u.availableCommands, u._meta?.availableSkills);
     });
+    if (Array.isArray(bridge.availableCommands) && bridge.availableCommands.length) keep(bridge.availableCommands, undefined);   // said before we listened
   }
   private commandList() {
     if (!this.agentCommands) { try { this.agentCommands = JSON.parse(fs.readFileSync(this.commandsFile(), "utf8")); } catch {} }
-    const a = this.agentCommands, known = (this as any).commands as Map<string, unknown> | undefined, bridge = this.bridge as any;
+    const agent = Array.isArray(this.agentCommands) ? this.agentCommands : [], known = (this as any).commands as Map<string, unknown> | undefined, bridge = this.bridge as any;
     const own = OWN_COMMANDS.filter(c => (!known || known.has(c.name)) && (c.name !== "btw" || bridge?.btw) && (c.name !== "loop" || (this as any).loopController));
-    const skills = new Set(a?.skills ?? []);
-    return cl.arrange([...own, ...(a?.commands ?? []).map(c => ({ name: c.name, description: c.description, takes_text: c.input || skills.has(c.name), group: skills.has(c.name) ? "skill" as const : "command" as const }))],
+    return cl.arrange([...own, ...agent.map(c => ({ name: c.name, description: c.description, takes_text: c.takes_text || c.skill, group: c.skill ? "skill" as const : "command" as const }))],
       ["new", "status", "model", "compress", "btw", "help"], ["clear", "reset", "approve", "approve-always", "deny"]);
   }
-  private async reportCommands() { if (this.client && this.creds) await this.reporter.tick(this.client, () => this.commandList()); }
+  private async reportCommands() { this.listenForCommands(); if (this.client && this.creds) await this.reporter.tick(this.client, () => this.commandList()); }
   private runDueJobs() {
     const cr = this.creds;
     if (!cr) return;
