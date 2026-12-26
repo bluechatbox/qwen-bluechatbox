@@ -16,7 +16,7 @@ import { E2e } from "./e2e.js";
 import * as gr from "./groups.js";
 import * as jb from "./jobs.js";
 import { serve, writeStatePointer } from "./local-ipc.js";
-import { cardText, downloadAttachment, parseAttachments, readLocalFile } from "./media.js";
+import { cardText, messageFiles, parseAttachments, readLocalFile } from "./media.js";
 import { connectAgent } from "./setup.js";
 import * as sc from "./sidechats.js";
 import { bcbBullets, excerpt, splitText, titleFrom, toolStatus } from "./text.js";
@@ -805,19 +805,22 @@ export class BlueChatBoxChannel extends ChannelBase {
     const attachments: NonNullable<Envelope["attachments"]> = [];
     const problems: string[] = [];
     const heard: string[] = [];
+    const incoming = messageFiles(signal);
     for (const a of items) {
-      const d = await downloadAttachment(a, signal);
+      const d = await incoming.next(a);
+      if (!d) continue;
       if (d.ok === false) { const f = d as { reason: string; name: string }; problems.push(f.reason === "too_large" ? `${f.name} is over 20 MB` : `${f.name} could not be downloaded`); continue; }
       const saved = (d as { saved: import("./media.js").Saved }).saved;
       const mime = saved.mime ?? "application/octet-stream";
       if (a.kind === "image" && IMAGE_MIMES.has(mime)) { attachments.push({ type: "image", mimeType: mime, data: saved.data.toString("base64"), fileName: saved.name }); continue; }
       const audio = mime.startsWith("audio/");
       if (audio && voiceReady(this.cfg)) {
-        try { const t = await transcribe(saved.path, mime, this.cfg, signal); if (t) { heard.push(t); continue; } }
+        try { const t = await transcribe(saved.path, mime, this.cfg, incoming.signal); if (t) { heard.push(t); continue; } }
         catch (e: any) { log(`couldn't transcribe a voice note: ${excerpt(String(e?.message ?? e), 160)}`); problems.push("the voice note couldn't be turned into text"); }
       }
       attachments.push({ type: audio ? "audio" : mime.startsWith("video/") ? "video" : a.kind === "image" ? "image" : "file", mimeType: mime, filePath: saved.path, fileName: saved.name });
     }
+    if (incoming.note()) problems.push(incoming.note()!);
     if (problems.length) { try { await this.send(chatId, `I couldn't open: ${problems.join("; ")}.`, undefined, group ? id : undefined); } catch {} }
     if (heard.length) text = [text, ...heard.map(h => `[Voice note]: ${h}`)].filter(Boolean).join("\n");
     if (!text && !attachments.length) return;

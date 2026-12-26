@@ -4,7 +4,7 @@ import { createRequire as __bcbCreateRequire } from 'node:module'; const require
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-var PLUGIN_VERSION = "0.4.5";
+var PLUGIN_VERSION = "0.4.6";
 var hooks = {};
 var dirOverride;
 function setStateDir(dir) {
@@ -195,6 +195,7 @@ MIME_BY_EXT[".html"] = "text/html";
 MIME_BY_EXT[".ts"] = "text/plain";
 MIME_BY_EXT[".js"] = "text/plain";
 MIME_BY_EXT[".py"] = "text/plain";
+var MESSAGE_LIMITS = { files: 20, bytes: 100 * 1024 * 1024, ms: 12e4 };
 function readLocalFile(p, cwd) {
   const real = fs3.realpathSync(path3.resolve(cwd, p.replace(/^@/, "")));
   const own = (() => {

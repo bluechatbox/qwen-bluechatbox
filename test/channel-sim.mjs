@@ -498,6 +498,12 @@ ok(inbound.length === nG2 + 1, "the same words, sent fresh without naming the ag
 await msg({ id: "z-1", content: "fresh" });
 ok(ch.inflight()["z-1"]?.tries === 1, "a new message is tracked until its turn ends");
 
+// one message's files together
+{ const pics = "look " + Array.from({ length: 25 }, (_, i) => `![](https://example.com/${i}.png)`).join(" ");
+  const n0 = calls.filter(c => c.tool === "send_message").map(c => c.args).length; await msg({ id: "many-1", content: pics });
+  const said = calls.filter(c => c.tool === "send_message").map(c => c.args).slice(n0).filter(x => /couldn't open/.test(x.content));
+  ok(said.length === 1 && said[0].content.split("could not be downloaded").length === 21 && /5 more files/.test(said[0].content), "25 files in one message: the first 20 are tried, and the person is told about the rest"); }
+
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`${pass}/${pass + fail} passed`);
 process.exit(fail ? 1 : 0);
