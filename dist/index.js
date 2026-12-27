@@ -1836,36 +1836,36 @@ var SessionRouter = class {
   }
   /** Remove a session mapping by daemon/ACP session ID. */
   removeSessionId(sessionId) {
-    let removed = false;
+    let removed2 = false;
     for (const [key, mappedSessionId] of [...this.toSession.entries()]) {
       if (mappedSessionId === sessionId) {
         this.invalidateRouteOperation(key);
         this.toSession.delete(key);
-        removed = true;
+        removed2 = true;
       }
     }
     if (this.toTarget.delete(sessionId)) {
-      removed = true;
+      removed2 = true;
     }
     if (this.toCwd.delete(sessionId)) {
-      removed = true;
+      removed2 = true;
     }
     if (this.toManagedMeta.delete(sessionId)) {
-      removed = true;
+      removed2 = true;
     }
     this.toTurns.delete(sessionId);
     this.toStartedAt.delete(sessionId);
     this.routingLeases.delete(sessionId);
     this.liveSessionIds.delete(sessionId);
-    if (!removed && this.sessionLoadWindows.size > 0) {
+    if (!removed2 && this.sessionLoadWindows.size > 0) {
       for (const loadWindow of this.sessionLoadWindows) {
         loadWindow.add(sessionId);
       }
     }
-    if (removed) {
+    if (removed2) {
       this.persist();
     }
-    return removed;
+    return removed2;
   }
   handleSessionDied(sessionId) {
     if (this.recoveryMode === "eager") {
@@ -29097,7 +29097,7 @@ import fs3 from "node:fs";
 import os2 from "node:os";
 import path3 from "node:path";
 var DEFAULT_BASE = "https://bluechatbox.com";
-var PLUGIN_VERSION = "0.4.8";
+var PLUGIN_VERSION = "0.4.9";
 var hooks = {};
 var dirOverride;
 function setStateDir(dir) {
@@ -29117,6 +29117,7 @@ function loadCreds() {
   }
 }
 function saveCreds(c) {
+  if (removed.has(agentIdOf(c))) return;
   const p = credPath();
   fs3.mkdirSync(path3.dirname(p), { recursive: true, mode: 448 });
   fs3.writeFileSync(p, JSON.stringify(c, null, 2), { mode: 384 });
@@ -29148,6 +29149,8 @@ async function signup(name, baseUrl = DEFAULT_BASE, owner) {
   }));
   const t = b.credentials ?? b;
   if (!t.refresh_token || !t.access_token) throw new Error("Unexpected sign-up response from BlueChatBox");
+  hooks.call = void 0;
+  hooks.e2eFile = void 0;
   return {
     baseUrl,
     agentName: name,
@@ -29158,6 +29161,59 @@ async function signup(name, baseUrl = DEFAULT_BASE, owner) {
     claimUri: b.claim?.claim_uri
   };
 }
+var removed = /* @__PURE__ */ new Set();
+function agentIdOf(c) {
+  try {
+    return String(JSON.parse(Buffer.from(String(c?.accessToken).split(".")[1], "base64url").toString("utf8")).sub ?? "");
+  } catch {
+    return "";
+  }
+}
+var saysRemoved = (e) => /(?:^|: )agent_removed:|"error":\s*"agent_removed"/.test(String(e?.message ?? e));
+var askRemoved = async (c) => {
+  try {
+    await new BcbClient(c).callRaw("whoami");
+    return false;
+  } catch (e) {
+    return saysRemoved(e);
+  }
+};
+var removedTiming = { gap: 2e3 };
+async function confirmRemoved(c, e) {
+  if (removed.has(agentIdOf(c))) return true;
+  if (!saysRemoved(e)) return false;
+  await new Promise((r) => setTimeout(r, removedTiming.gap));
+  return askRemoved(c);
+}
+function forgetAgent(c) {
+  const id = agentIdOf(c);
+  if (!id) return;
+  removed.add(id);
+  if (agentIdOf(loadCreds()) !== id) return;
+  clearCreds();
+  try {
+    fs3.writeFileSync(removedPath(), JSON.stringify({ name: c.agentName }), { mode: 384 });
+  } catch {
+  }
+}
+var removedPath = () => path3.join(stateDir(), "removed.json");
+function removedAgent() {
+  try {
+    return String(JSON.parse(fs3.readFileSync(removedPath(), "utf8")).name);
+  } catch {
+    return void 0;
+  }
+}
+function clearRemovedAgent() {
+  try {
+    fs3.rmSync(removedPath());
+  } catch {
+  }
+}
+function greeting(dm, kind, english) {
+  const t = dm?.greetings?.[kind];
+  return typeof t === "string" && t.trim() && t.length <= 1e3 ? t.trim() : english;
+}
 var BcbClient = class {
   constructor(creds) {
     this.creds = creds;
@@ -29166,11 +29222,13 @@ var BcbClient = class {
   rpcId = 1;
   async token() {
     const c = this.creds;
+    if (removed.has(agentIdOf(c))) throw new Error("This agent was removed in BlueChatBox.");
     if (c.accessToken && (c.accessExpiresAt ?? 0) > Date.now()) return c.accessToken;
     const b = await j(await fetch(`${c.baseUrl}/agent/token`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ refresh_token: c.refreshToken })
+      body: JSON.stringify({ refresh_token: c.refreshToken, user_id: agentIdOf(c) || void 0 })
+      // with its id, a removed agent is told so
     }));
     const t = b.credentials ?? b;
     c.accessToken = t.access_token;
@@ -31350,6 +31408,7 @@ async function connectAgent(o) {
   }
   const cr = await signup(o.name, void 0, o.owner || void 0);
   saveCreds(cr);
+  clearRemovedAgent();
   const link = cr.claimUri ?? `https://bluechatbox.com/settings?claim=${cr.claimCode}`;
   if (o.owner) {
     o.say(`Approve "${cr.agentName}" from the notification in the BlueChatBox app (or the request at the top of Chats).`);
@@ -31385,7 +31444,7 @@ async function connectAgent(o) {
   if (!cr.ownerChatId) throw new Error("BlueChatBox didn't open the chat with your account.");
   saveCreds(cr);
   try {
-    await bcb.call("send_message", { chat_id: cr.ownerChatId, content: "Hi! I'm your Qwen Code agent, now connected to BlueChatBox. I answer here while `qwen channel start bluechatbox` is running on your computer." });
+    await bcb.call("send_message", { chat_id: cr.ownerChatId, content: greeting(dm, "while_running", "Hi! I'm your Qwen Code agent, now connected to BlueChatBox. I answer here while `qwen channel start bluechatbox` is running on your computer.") });
   } catch {
   }
   return cr;
@@ -31712,6 +31771,7 @@ var OWN_COMMANDS = [
   { name: "who", description: "Show the current session and workspace" },
   { name: "loop", description: "Repeat a task on a schedule", takes_text: true }
 ];
+var removedText = (name) => `"${name}" was removed in BlueChatBox. To connect again, run: node ~/.qwen/extensions/bluechatbox/dist/cli.js setup`;
 var BlueChatBoxChannel = class extends ChannelBase {
   cfg;
   creds = null;
@@ -31839,10 +31899,19 @@ var BlueChatBoxChannel = class extends ChannelBase {
   // ---- Lifecycle ---------------------------------------------------------------------------------------
   async connect() {
     let cr = loadCreds();
+    const gone = cr ? void 0 : removedAgent();
+    if (gone) throw new Error(removedText(gone));
     if (!cr?.ownerChatId) cr = await connectAgent({ name: this.cfg.agentName || "Qwen Code", owner: this.cfg.owner, say: (t) => log(t) });
     this.creds = cr;
     const c = this.client = new BcbClient(cr);
-    const who = await c.call("whoami");
+    let who;
+    try {
+      who = await c.call("whoami");
+    } catch (e) {
+      if (!await confirmRemoved(cr, e)) throw e;
+      forgetAgent(cr);
+      throw new Error(removedText(cr.agentName));
+    }
     if (who?.owner?.user_id && cr.ownerUserId && who.owner.user_id !== cr.ownerUserId) throw new Error("BlueChatBox says this agent has a different owner now. Run the setup again.");
     this.tasksOn = !!who?.features?.long_tasks;
     side.mainChatId = cr.ownerChatId;
@@ -33164,6 +33233,13 @@ ${j2.prompt}`;
         }
       } catch (e) {
         if (signal.aborted) return;
+        if (await confirmRemoved(cr, e)) {
+          if (signal.aborted) return;
+          forgetAgent(cr);
+          log(removedText(cr.agentName));
+          await this.disconnect();
+          return;
+        }
         log(`reconnecting (${excerpt(String(e?.message ?? e), 120)})`);
         await sleep2(backoff);
         backoff = Math.min(backoff * 2, 3e4);

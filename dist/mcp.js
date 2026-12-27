@@ -4,7 +4,7 @@ import { createRequire as __bcbCreateRequire } from 'node:module'; const require
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-var PLUGIN_VERSION = "0.4.8";
+var PLUGIN_VERSION = "0.4.9";
 var hooks = {};
 var dirOverride;
 function setStateDir(dir) {
@@ -24,6 +24,7 @@ function loadCreds() {
   }
 }
 function saveCreds(c) {
+  if (removed.has(agentIdOf(c))) return;
   const p = credPath();
   fs.mkdirSync(path.dirname(p), { recursive: true, mode: 448 });
   fs.writeFileSync(p, JSON.stringify(c, null, 2), { mode: 384 });
@@ -39,6 +40,14 @@ async function j(res) {
   if (!res.ok) throw new Error(`BlueChatBox ${res.status}: ${text.slice(0, 300)}`);
   return body;
 }
+var removed = /* @__PURE__ */ new Set();
+function agentIdOf(c) {
+  try {
+    return String(JSON.parse(Buffer.from(String(c?.accessToken).split(".")[1], "base64url").toString("utf8")).sub ?? "");
+  } catch {
+    return "";
+  }
+}
 var BcbClient = class {
   constructor(creds) {
     this.creds = creds;
@@ -47,11 +56,13 @@ var BcbClient = class {
   rpcId = 1;
   async token() {
     const c = this.creds;
+    if (removed.has(agentIdOf(c))) throw new Error("This agent was removed in BlueChatBox.");
     if (c.accessToken && (c.accessExpiresAt ?? 0) > Date.now()) return c.accessToken;
     const b = await j(await fetch(`${c.baseUrl}/agent/token`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ refresh_token: c.refreshToken })
+      body: JSON.stringify({ refresh_token: c.refreshToken, user_id: agentIdOf(c) || void 0 })
+      // with its id, a removed agent is told so
     }));
     const t = b.credentials ?? b;
     c.accessToken = t.access_token;
