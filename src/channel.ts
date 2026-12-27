@@ -13,7 +13,7 @@ import type {
 import fs from "node:fs";
 import path from "node:path";
 import type { Server } from "node:net";
-import { BcbClient, loadCreds, messageIdOf, PLUGIN_VERSION, saveCreds, setStateDir, stateDir, type Creds } from "./client.js";
+import { BcbClient, confirmRemoved, forgetAgent, loadCreds, removedAgent, messageIdOf, PLUGIN_VERSION, saveCreds, setStateDir, stateDir, type Creds } from "./client.js";
 import { E2e } from "./e2e.js";
 import * as cl from "./commands.js";
 import * as gr from "./groups.js";
@@ -86,6 +86,8 @@ const OWN_COMMANDS: cl.Row[] = [
   { name: "who", description: "Show the current session and workspace" },
   { name: "loop", description: "Repeat a task on a schedule", takes_text: true },
 ];
+
+const removedText = (name: string) => `"${name}" was removed in BlueChatBox. To connect again, run: node ~/.qwen/extensions/bluechatbox/dist/cli.js setup`;
 
 export class BlueChatBoxChannel extends ChannelBase {
   private cfg: BlueChatBoxConfig;
@@ -176,10 +178,18 @@ export class BlueChatBoxChannel extends ChannelBase {
   // ---- Lifecycle ---------------------------------------------------------------------------------------
   async connect(): Promise<void> {
     let cr = loadCreds();
+    const gone = cr ? undefined : removedAgent();
+    if (gone) throw new Error(removedText(gone));
     if (!cr?.ownerChatId) cr = await connectAgent({ name: this.cfg.agentName || "Qwen Code", owner: this.cfg.owner, say: t => log(t) });
     this.creds = cr;
     const c = this.client = new BcbClient(cr);
-    const who: any = await c.call("whoami");
+    let who: any;
+    try { who = await c.call("whoami"); }
+    catch (e) {
+      if (!(await confirmRemoved(cr, e))) throw e;
+      forgetAgent(cr);
+      throw new Error(removedText(cr.agentName));
+    }
     if (who?.owner?.user_id && cr.ownerUserId && who.owner.user_id !== cr.ownerUserId) throw new Error("BlueChatBox says this agent has a different owner now. Run the setup again.");
     this.tasksOn = !!who?.features?.long_tasks;
     sc.side.mainChatId = cr.ownerChatId!;
@@ -1188,6 +1198,13 @@ export class BlueChatBoxChannel extends ChannelBase {
         try { saveCreds(cr); } catch {}
       } catch (e: any) {
         if (signal.aborted) return;
+        if (await confirmRemoved(cr, e)) {
+          if (signal.aborted) return;
+          forgetAgent(cr);
+          log(removedText(cr.agentName));
+          await this.disconnect();
+          return;
+        }
         log(`reconnecting (${excerpt(String(e?.message ?? e), 120)})`);
         await sleep(backoff); backoff = Math.min(backoff * 2, 30000);
       }

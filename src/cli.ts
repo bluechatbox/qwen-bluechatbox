@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import readline from "node:readline/promises";
-import { BcbClient, clearCreds, loadCreds, stateDir } from "./client.js";
+import { accountRemoved, BcbClient, clearCreds, confirmRemoved, forgetAgent, loadCreds, refusedSignIn, removedAgent, stateDir } from "./client.js";
 import { acceptOffLocally } from "./e2e.js";
 import { connectAgent } from "./setup.js";
 
@@ -29,7 +29,11 @@ function addChannelSetting(cwd: string): string {
 async function main() {
   const cmd = (process.argv[2] ?? "status").toLowerCase();
   if (cmd === "setup" || cmd === "connect") {
-    const existing = loadCreds();
+    let existing = loadCreds();
+    if (existing && await accountRemoved(existing)) {
+      console.log(`"${existing.agentName}" was removed in BlueChatBox. Connecting a new agent.`);
+      forgetAgent(existing); existing = null;
+    }
     if (existing?.ownerChatId) {
       console.log(`Already connected as "${existing.agentName}" (owner ${existing.ownerName ?? existing.ownerUserId}). Run "disconnect" first to connect a new agent.`);
       console.log(addChannelSetting(process.cwd()));
@@ -52,10 +56,15 @@ async function main() {
   }
   if (cmd === "status") {
     const cr = loadCreds();
-    if (!cr?.ownerChatId) { console.log(`Not connected. Run: node ${process.argv[1]} setup`); return; }
+    if (!cr?.ownerChatId) { const gone = removedAgent(); console.log(`${gone ? `"${gone}" was removed in BlueChatBox. ` : ""}Not connected. Run: node ${process.argv[1]} setup`); return; }
     console.log(`Connected as "${cr.agentName}", owner ${cr.ownerName ?? cr.ownerUserId}. State in ${stateDir()}.`);
     try { const w: any = await new BcbClient(cr).call("whoami"); console.log(`BlueChatBox accepts the sign-in (${w?.name ?? cr.agentName}).`); }
-    catch (e: any) { console.log(`BlueChatBox didn't accept the sign-in: ${String(e?.message ?? e).slice(0, 200)}`); process.exitCode = 1; }
+    catch (e: any) {
+      process.exitCode = 1;
+      if (await confirmRemoved(cr, e)) { console.log(`This agent was removed in BlueChatBox. To connect again, run: node ${process.argv[1]} setup`); return; }
+      console.log(`BlueChatBox didn't accept the sign-in: ${String(e?.message ?? e).slice(0, 200)}`);
+      if (refusedSignIn(e)) console.log("If you removed this agent in BlueChatBox, run \"disconnect\", then \"setup\".");
+    }
     return;
   }
   if (cmd === "disconnect") {

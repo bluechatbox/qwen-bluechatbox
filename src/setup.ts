@@ -1,5 +1,5 @@
 // Connecting a new agent: sign up on BlueChatBox, wait for the owner to approve it, open their chat.
-import { BcbClient, clearCreds, saveCreds, signup, type Creds } from "./client.js";
+import { BcbClient, clearCreds, clearRemovedAgent, greeting, saveCreds, signup, type Creds } from "./client.js";
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
@@ -16,7 +16,7 @@ export async function connectAgent(o: ConnectOptions): Promise<Creds> {
     throw new Error("BlueChatBox isn't connected yet. Run: node ~/.qwen/extensions/bluechatbox/dist/cli.js setup");
   }
   const cr = await signup(o.name, undefined, o.owner || undefined);
-  saveCreds(cr);
+  saveCreds(cr); clearRemovedAgent();
   const link = cr.claimUri ?? `https://bluechatbox.com/settings?claim=${cr.claimCode}`;
   if (o.owner) {
     o.say(`Approve "${cr.agentName}" from the notification in the BlueChatBox app (or the request at the top of Chats).`);
@@ -43,6 +43,6 @@ export async function connectAgent(o: ConnectOptions): Promise<Creds> {
   cr.ownerChatId = dm?.chat_id ?? dm?.id ?? (typeof dm === "string" ? dm : undefined);
   if (!cr.ownerChatId) throw new Error("BlueChatBox didn't open the chat with your account.");
   saveCreds(cr);
-  try { await bcb.call("send_message", { chat_id: cr.ownerChatId, content: "Hi! I'm your Qwen Code agent, now connected to BlueChatBox. I answer here while `qwen channel start bluechatbox` is running on your computer." }); } catch {}
+  try { await bcb.call("send_message", { chat_id: cr.ownerChatId, content: greeting(dm, "while_running", "Hi! I'm your Qwen Code agent, now connected to BlueChatBox. I answer here while `qwen channel start bluechatbox` is running on your computer.") }); } catch {}
   return cr;
 }
