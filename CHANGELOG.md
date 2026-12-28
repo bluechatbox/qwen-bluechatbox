@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.4.10
+- When the channel isn't running, `bluechatbox_send` and `bluechatbox_send_file` now check for end-to-end encryption first: nothing is sent to an encrypted chat from there.
+
 ## 0.4.9
 - If you remove the agent in BlueChatBox, Qwen Code now says so and lets you connect again straight away, instead of trying to reconnect.
 - The agent's first hello is in the language you use BlueChatBox in.

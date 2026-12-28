@@ -162,7 +162,7 @@ async function call(name: string, args: any): Promise<string> {
     if (e?.code !== "NO_CHANNEL") throw e;
     try { return await direct(op, args); }
     catch (d: any) {
-      if (/end-to-end encrypted/i.test(String(d?.message))) throw new Error("Your chat with your owner is end-to-end encrypted, so messages can be sent only while the BlueChatBox channel is running (qwen channel start bluechatbox).");
+      if (/end-to-end encrypted/i.test(String(d?.message)) && !/^Couldn't check/.test(String(d?.message))) throw new Error("Your chat with your owner is end-to-end encrypted, so messages can be sent only while the BlueChatBox channel is running (qwen channel start bluechatbox).");
       throw d;
     }
   }

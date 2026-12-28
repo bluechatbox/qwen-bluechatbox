@@ -2,9 +2,10 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { guardedCall } from "./e2e.js";   // e2e.ts imports this file too: both use each other only inside functions
 
 export const DEFAULT_BASE = "https://bluechatbox.com";
-export const PLUGIN_VERSION = "0.4.9";
+export const PLUGIN_VERSION = "0.4.10";
 
 export type Creds = {
   cursors?: Record<string, number>;
@@ -174,7 +175,7 @@ export class BcbClient {
 
   async call(tool: string, args: any = {}, signal?: AbortSignal): Promise<any> {
     if (hooks.call) return hooks.call(this, tool, args, signal);
-    return this.callRaw(tool, args, signal);
+    return guardedCall(this, tool, args, signal);   // no encryption here: sends are still checked
   }
 
   /** The tool call as sent, without the encryption layer. */
