@@ -1,7 +1,7 @@
 // Offline test: the owner removes the agent in BlueChatBox while the channel runs (or BlueChatBox only hiccups).
 // Run: node --experimental-transform-types --no-warnings --import ./test/ts-resolve.mjs test/removed-sim.mjs
 import fs from "node:fs"; import os from "node:os"; import path from "node:path";
-import { jwt, listen, st } from "./standin.mjs";
+import { EARLY, firstLook, jwt, listen, st } from "./standin.mjs";
 const tmp = process.env.QWEN_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "bcb-qwen-removed-"));
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
 const base = await listen();
@@ -30,7 +30,8 @@ let err = ""; try { await make({ owner: "koala" }).connect(); } catch (e) { err 
 ok(/was removed in BlueChatBox/.test(err) && st.signups === 0, "a restart doesn't ask the owner for a new agent by itself");
 st.greetings = { while_running: "你好！" }; await connectAgent({ name: "Fox 2", owner: "koala", say: noop });
 ok(have()?.ownerChatId === "new-chat" && st.calls.findLast(c => c.n === "send_message")?.a.content === "你好！", "setup connects a new one, with the first hello in the owner's language");
-ch = make(); await ch.connect(); ok(true, "...and the channel starts again"); await ch.disconnect();
+st.early = EARLY; st.calls.length = 0; ch = make(); await ch.connect(); ok(true, "...and the channel starts again"); await sleep(1500);
+ok(firstLook()?.["new-chat"] === 0, "what the owner wrote before the first start is read, not skipped"); await ch.disconnect(); st.early = undefined;
 put("third"); st.mode = "refused"; st.status = "removed"; err = ""; try { await make().connect(); } catch (e) { err = String(e.message); }
 ok(/"FOX" was removed in BlueChatBox/.test(err) && !have(), "removed while the channel was off: starting it says so");
 put("fourth"); st.status = "busy"; err = ""; try { await make().connect(); } catch (e) { err = String(e.message); }

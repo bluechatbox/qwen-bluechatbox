@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.4.11
+- A message you write right after approving your agent, before it runs for the first time, is now answered instead of skipped.
+
 ## 0.4.10
 - When the channel isn't running, `bluechatbox_send` and `bluechatbox_send_file` now check for end-to-end encryption first: nothing is sent to an encrypted chat from there.
 

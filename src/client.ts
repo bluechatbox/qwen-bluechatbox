@@ -5,7 +5,7 @@ import path from "node:path";
 import { guardedCall } from "./e2e.js";   // e2e.ts imports this file too: both use each other only inside functions
 
 export const DEFAULT_BASE = "https://bluechatbox.com";
-export const PLUGIN_VERSION = "0.4.10";
+export const PLUGIN_VERSION = "0.4.11";
 
 export type Creds = {
   cursors?: Record<string, number>;

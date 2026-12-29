@@ -30638,7 +30638,7 @@ async function guardedCall(c, tool, args, signal) {
 
 // src/client.ts
 var DEFAULT_BASE = "https://bluechatbox.com";
-var PLUGIN_VERSION = "0.4.10";
+var PLUGIN_VERSION = "0.4.11";
 var hooks = {};
 var dirOverride;
 function setStateDir(dir) {
@@ -31462,6 +31462,7 @@ async function connectAgent(o) {
   const dm = await bcb.call("open_owner_dm");
   cr.ownerChatId = dm?.chat_id ?? dm?.id ?? (typeof dm === "string" ? dm : void 0);
   if (!cr.ownerChatId) throw new Error("BlueChatBox didn't open the chat with your account.");
+  cr.cursors = { [cr.ownerChatId]: 0 };
   saveCreds(cr);
   try {
     await bcb.call("send_message", { chat_id: cr.ownerChatId, content: greeting(dm, "while_running", "Hi! I'm your Qwen Code agent, now connected to BlueChatBox. I answer here while `qwen channel start bluechatbox` is running on your computer.") });

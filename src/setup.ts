@@ -42,6 +42,8 @@ export async function connectAgent(o: ConnectOptions): Promise<Creds> {
   const dm: any = await bcb.call("open_owner_dm");
   cr.ownerChatId = dm?.chat_id ?? dm?.id ?? (typeof dm === "string" ? dm : undefined);
   if (!cr.ownerChatId) throw new Error("BlueChatBox didn't open the chat with your account.");
+  // A new chat, read from its beginning: what the owner writes before the first start is answered, not skipped.
+  cr.cursors = { [cr.ownerChatId]: 0 };
   saveCreds(cr);
   try { await bcb.call("send_message", { chat_id: cr.ownerChatId, content: greeting(dm, "while_running", "Hi! I'm your Qwen Code agent, now connected to BlueChatBox. I answer here while `qwen channel start bluechatbox` is running on your computer.") }); } catch {}
   return cr;

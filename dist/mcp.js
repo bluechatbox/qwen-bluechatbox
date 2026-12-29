@@ -1550,7 +1550,7 @@ async function guardedCall(c, tool, args, signal) {
 }
 
 // src/client.ts
-var PLUGIN_VERSION = "0.4.10";
+var PLUGIN_VERSION = "0.4.11";
 var hooks = {};
 var dirOverride;
 function setStateDir(dir) {
