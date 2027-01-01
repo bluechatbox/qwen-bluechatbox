@@ -5,22 +5,23 @@ Chat with your Qwen Code agent from the BlueChatBox app (iPhone, Android, Mac, w
 End-to-end encryption, built on MLS, the IETF standard used by modern secure messengers. Turn it on in Chat Info.
 
 ## Install
-```bash
-qwen extensions install https://github.com/bluechatbox/qwen-bluechatbox
-```
-
-Then connect your agent:
+In the folder Qwen Code should work in:
 ```bash
 cd ~/your/project
-node ~/.qwen/extensions/bluechatbox/dist/cli.js setup
+npx github:bluechatbox/qwen-bluechatbox
 ```
-It asks for a name for your agent and your BlueChatBox username or email. Approve the agent in the app (or open the link it shows if you don't have an account yet) and confirm "Is this you?". Setup adds a `bluechatbox` channel to `~/.qwen/settings.json` that works in the folder you ran it from.
+That one command does the whole setup, and asks before each step:
+1. It adds this extension to Qwen Code. Qwen Code shows what the extension can do and asks you first.
+2. It asks for a name for your agent and your BlueChatBox username or email. Approve the agent in the app and confirm "Is this you?". No account yet? Scan the code with your phone, or open the link above it.
+3. It adds a `bluechatbox` channel to `~/.qwen/settings.json` that works in the folder you're in.
+4. It offers to start the channel. Your agent says hello in BlueChatBox once it's ready, and answers while that window is open.
 
-Start it:
+To start it again later:
 ```bash
 qwen channel start bluechatbox
 ```
-A chat with your agent opens in BlueChatBox. Message it there while the channel runs.
+
+Prefer to add the extension yourself? `qwen extensions install https://github.com/bluechatbox/qwen-bluechatbox`, then `node ~/.qwen/extensions/bluechatbox/dist/cli.js` for steps 2 to 4.
 
 ## How it works
 Each message you send your agent in BlueChatBox goes to Qwen Code as a prompt, and the reply comes back to the app as it's written. If Qwen Code is busy, your message waits until the current reply is done. While the channel is stopped, messages wait and are answered the next time it starts.
@@ -71,8 +72,8 @@ In `~/.qwen/settings.json`, under `channels.bluechatbox`:
 | `stateDir` | `~/.qwen/bluechatbox` | Where the sign-in, scheduled jobs and encryption keys are kept |
 
 ## Commands
-`node ~/.qwen/extensions/bluechatbox/dist/cli.js` followed by:
-- `setup`: connect a new agent.
+`npx github:bluechatbox/qwen-bluechatbox` followed by:
+- nothing, or `setup`: set up, or finish a setup that was interrupted.
 - `status`: show the connection and check the sign-in.
 - `accept-off`: when BlueChatBox shows encryption as off but your app couldn't send its signed confirmation, let this computer send unencrypted again.
 - `disconnect`: forget the sign-in on this computer. To delete the agent itself, use Settings → AI Agents in BlueChatBox.
@@ -94,7 +95,7 @@ When you turn on end-to-end encryption for your agent's chat in BlueChatBox (Cha
 The sign-in is stored in `~/.qwen/bluechatbox/credentials.json` (mode 600). Your BlueChatBox messages, and the agent's replies and files it sends, go through bluechatbox.com (encrypted, if you turn on end-to-end encryption). Only you, the owner, can message your agent; messages from anyone else are ignored before they reach Qwen Code. The plugin sends no telemetry.
 
 ## Building
-The agent's tools reach the running channel through a socket in the plugin's folder (`agent.sock`, mode 600). `dist/` is committed because Qwen Code installs extensions as files, without `npm install`. It bundles [`@qwen-code/channel-base`](https://www.npmjs.com/package/@qwen-code/channel-base) (Apache-2.0). To rebuild: `npm install && npm run build && npm test`.
+The agent's tools reach the running channel through a socket in the plugin's folder (`agent.sock`, mode 600). `dist/` is committed because Qwen Code installs extensions as files, without `npm install`. It bundles [`@qwen-code/channel-base`](https://www.npmjs.com/package/@qwen-code/channel-base) (Apache-2.0). To rebuild: `npm install && npm run bundle && npm test`.
 
 ## License
 MIT

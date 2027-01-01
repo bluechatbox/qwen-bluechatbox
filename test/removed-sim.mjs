@@ -24,14 +24,16 @@ st.mode = "refused"; st.status = "old"; await sleep(2500); ok(!!have() && lines.
 st.status = "once"; await sleep(1500); st.status = "once"; await sleep(5000); ok(!!have(), "one \"removed\" that isn't confirmed: the sign-in stays");
 await ch.disconnect(); st.mode = "ok"; ch = make(); await ch.connect(); await sleep(300); lines.length = 0;
 st.mode = "refused"; st.status = "removed"; await sleep(2500);
-ok(!have() && lines.some(l => /"FOX" was removed in BlueChatBox\. To connect again, run: node .*cli\.js setup/.test(l)), "really removed: the sign-in is forgotten and the log says what to do");
+ok(!have() && lines.some(l => /"FOX" was removed in BlueChatBox\. To connect again, run: npx github:bluechatbox\/qwen-bluechatbox/.test(l)), "really removed: the sign-in is forgotten and the log says what to do");
 const n0 = st.calls.length; await sleep(1500); ok(st.calls.length === n0, "...and it stops asking BlueChatBox");
 let err = ""; try { await make({ owner: "koala" }).connect(); } catch (e) { err = String(e.message); }
 ok(/was removed in BlueChatBox/.test(err) && st.signups === 0, "a restart doesn't ask the owner for a new agent by itself");
 st.greetings = { while_running: "你好！" }; await connectAgent({ name: "Fox 2", owner: "koala", say: noop });
-ok(have()?.ownerChatId === "new-chat" && st.calls.findLast(c => c.n === "send_message")?.a.content === "你好！", "setup connects a new one, with the first hello in the owner's language");
+ok(have()?.ownerChatId === "new-chat" && have().hello === "你好！" && !st.calls.some(c => c.n === "send_message"), "setup connects a new one; the first hello, in the owner's language, waits for the channel");
+const hellos = () => st.calls.filter(c => c.n === "send_message" && c.a.content === "你好！").length;
 st.early = EARLY; st.calls.length = 0; ch = make(); await ch.connect(); ok(true, "...and the channel starts again"); await sleep(1500);
 ok(firstLook()?.["new-chat"] === 0, "what the owner wrote before the first start is read, not skipped"); await ch.disconnect(); st.early = undefined;
+ok(hellos() === 1 && !have().hello, "the channel says hello once it runs"); ch = make(); await ch.connect(); await sleep(800); await ch.disconnect(); ok(hellos() === 1, "...and not again at the next start");
 put("third"); st.mode = "refused"; st.status = "removed"; err = ""; try { await make().connect(); } catch (e) { err = String(e.message); }
 ok(/"FOX" was removed in BlueChatBox/.test(err) && !have(), "removed while the channel was off: starting it says so");
 put("fourth"); st.status = "busy"; err = ""; try { await make().connect(); } catch (e) { err = String(e.message); }

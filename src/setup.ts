@@ -1,4 +1,5 @@
 // Connecting a new agent: sign up on BlueChatBox, wait for the owner to approve it, open their chat.
+import qr from "qrcode-terminal";
 import { BcbClient, clearCreds, clearRemovedAgent, greeting, saveCreds, signup, type Creds } from "./client.js";
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
@@ -13,7 +14,7 @@ export type ConnectOptions = {
 
 export async function connectAgent(o: ConnectOptions): Promise<Creds> {
   if (!o.confirm && !o.owner) {
-    throw new Error("BlueChatBox isn't connected yet. Run: node ~/.qwen/extensions/bluechatbox/dist/cli.js setup");
+    throw new Error("BlueChatBox isn't connected yet. Run: npx github:bluechatbox/qwen-bluechatbox");
   }
   const cr = await signup(o.name, undefined, o.owner || undefined);
   saveCreds(cr); clearRemovedAgent();
@@ -24,6 +25,8 @@ export async function connectAgent(o: ConnectOptions): Promise<Creds> {
   } else {
     o.say(`Open this link on your phone or computer, sign in to BlueChatBox, and approve "${cr.agentName}":`);
     o.say(`  ${link}`);
+    // The link as a code to scan with a phone, where there's someone to scan it.
+    if (process.stdout.isTTY && o.confirm) qr.generate(link, { small: true }, (code: string) => o.say(code));
     o.say("Keep the link private: whoever claims it controls this agent.");
   }
   const bcb = new BcbClient(cr);
@@ -44,7 +47,8 @@ export async function connectAgent(o: ConnectOptions): Promise<Creds> {
   if (!cr.ownerChatId) throw new Error("BlueChatBox didn't open the chat with your account.");
   // A new chat, read from its beginning: what the owner writes before the first start is answered, not skipped.
   cr.cursors = { [cr.ownerChatId]: 0 };
+  // Said by the channel once it runs (channel.ts), so nobody answers a hello before the agent can.
+  cr.hello = greeting(dm, "while_running", "Hi! I'm your Qwen Code agent, now connected to BlueChatBox. I answer here while `qwen channel start bluechatbox` is running on your computer.");
   saveCreds(cr);
-  try { await bcb.call("send_message", { chat_id: cr.ownerChatId, content: greeting(dm, "while_running", "Hi! I'm your Qwen Code agent, now connected to BlueChatBox. I answer here while `qwen channel start bluechatbox` is running on your computer.") }); } catch {}
   return cr;
 }

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.12
+- Setting up is one command: `npx github:bluechatbox/qwen-bluechatbox`. It adds the extension to Qwen Code, connects your agent and offers to start it.
+- Your agent says hello once it's ready to answer, not before.
+- No BlueChatBox account yet? Scan the code in the terminal with your phone.
+
 ## 0.4.11
 - A message you write right after approving your agent, before it runs for the first time, is now answered instead of skipped.
 

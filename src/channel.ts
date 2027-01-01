@@ -87,7 +87,7 @@ const OWN_COMMANDS: cl.Row[] = [
   { name: "loop", description: "Repeat a task on a schedule", takes_text: true },
 ];
 
-const removedText = (name: string) => `"${name}" was removed in BlueChatBox. To connect again, run: node ~/.qwen/extensions/bluechatbox/dist/cli.js setup`;
+const removedText = (name: string) => `"${name}" was removed in BlueChatBox. To connect again, run: npx github:bluechatbox/qwen-bluechatbox`;
 
 export class BlueChatBoxChannel extends ChannelBase {
   private cfg: BlueChatBoxConfig;
@@ -1175,6 +1175,10 @@ export class BlueChatBoxChannel extends ChannelBase {
         cr.cursors = { ...after }; saveCreds(cr);
       } catch {}
     }
+    if (cr.hello) try {   // just connected: an answer to it is read from here on
+      await c.call("send_message", { chat_id: cr.ownerChatId, content: cr.hello }, signal);
+      delete cr.hello; saveCreds(cr);
+    } catch (e: any) { if (!signal.aborted) log(`couldn't say hello yet: ${excerpt(String(e?.message ?? e), 120)}`); }
     let backoff = 1000;
     while (!signal.aborted) {
       try {

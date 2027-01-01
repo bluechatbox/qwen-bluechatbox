@@ -1,6 +1,6 @@
 {
   "name": "@bluechatbox/qwen-bluechatbox",
-  "version": "0.4.11",
+  "version": "0.4.12",
   "description": "Chat with your Qwen Code agent from the BlueChatBox app on iPhone, Android, Mac and web",
   "type": "module",
   "license": "MIT",
@@ -19,6 +19,9 @@
     "url": "git+https://github.com/bluechatbox/qwen-bluechatbox.git"
   },
   "main": "dist/index.js",
+  "bin": {
+    "qwen-bluechatbox": "dist/cli.js"
+  },
   "files": [
     "dist",
     "mls",
@@ -28,7 +31,7 @@
     "LICENSE"
   ],
   "scripts": {
-    "build": "node build.mjs",
+    "bundle": "node build.mjs",
     "typecheck": "tsc --noEmit",
     "test": "node --experimental-transform-types --no-warnings --import ./test/ts-resolve.mjs test/channel-sim.mjs && node --experimental-transform-types --no-warnings --import ./test/ts-resolve.mjs test/e2e-sim.mjs && node --experimental-transform-types --no-warnings --import ./test/ts-resolve.mjs test/media-sim.mjs"
   },
@@ -36,6 +39,7 @@
     "@qwen-code/channel-base": "0.30.5",
     "@types/node": "^22.0.0",
     "esbuild": "^0.25.0",
+    "qrcode-terminal": "^0.12.0",
     "typescript": "^5.6.0"
   }
 }

@@ -1,6 +1,6 @@
 // Offline test: sends that don't go through the running channel keep the encryption policy.
 // The stand-in BlueChatBox would accept anything, so what stops a plain message here is the plugin.
-// Run after `npm run build` (the tools run from dist): node --experimental-transform-types --no-warnings --import ./test/ts-resolve.mjs test/outside-sim.mjs
+// Run after `npm run bundle` (the tools run from dist): node --experimental-transform-types --no-warnings --import ./test/ts-resolve.mjs test/outside-sim.mjs
 import fs from "node:fs"; import os from "node:os"; import path from "node:path"; import { spawn } from "node:child_process";
 import { jwt, listen, st } from "./standin.mjs";
 const home = process.env.QWEN_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "bcb-qw-outside-")), DIR = path.join(home, "bluechatbox");

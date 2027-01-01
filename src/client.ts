@@ -5,7 +5,7 @@ import path from "node:path";
 import { guardedCall } from "./e2e.js";   // e2e.ts imports this file too: both use each other only inside functions
 
 export const DEFAULT_BASE = "https://bluechatbox.com";
-export const PLUGIN_VERSION = "0.4.11";
+export const PLUGIN_VERSION = "0.4.12";
 
 export type Creds = {
   cursors?: Record<string, number>;
@@ -18,6 +18,7 @@ export type Creds = {
   ownerChatId?: string;
   ownerUserId?: string;
   ownerName?: string;
+  hello?: string;            // the first hello, until the channel has sent it (see setup.ts)
   claimCode?: string;
   claimUri?: string;
   e2eDevice?: string;        // this install's end-to-end encryption device (see e2e.ts)
